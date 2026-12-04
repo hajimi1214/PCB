@@ -182,6 +182,7 @@ def validate_pick_and_place_tsv(path: Path) -> dict:
             raise ManufacturingError(f"Pick-and-place header is missing the {key} column.")
         columns[key] = index
     references = set()
+    coordinate_units = set()
     for row in rows[1:]:
         row += [""] * max(0, len(header) - len(row))
         reference = row[columns["reference"]].strip()
@@ -191,17 +192,27 @@ def validate_pick_and_place_tsv(path: Path) -> dict:
             raise ManufacturingError("Pick-and-place contains a duplicate component designator.")
         references.add(reference)
         for axis in ("x", "y", "rotation"):
-            try:
-                coordinate = float(row[columns[axis]].strip().replace("°", ""))
-            except ValueError as exc:
-                raise ManufacturingError(f"Pick-and-place {axis} value is not numeric.") from exc
+            value = row[columns[axis]].strip()
+            match = re.fullmatch(r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(mm|mil|in|°)?", value, re.IGNORECASE)
+            if not match:
+                raise ManufacturingError(f"Pick-and-place {axis} value is not numeric.")
+            coordinate = float(match.group(1))
+            unit = (match.group(2) or "").casefold()
+            if axis == "rotation":
+                if unit and unit != "°":
+                    raise ManufacturingError("Pick-and-place rotation uses a linear unit.")
+            else:
+                coordinate_units.add(unit or "unspecified")
             if not math.isfinite(coordinate):
                 raise ManufacturingError(f"Pick-and-place {axis} value is not finite.")
+        if len(coordinate_units) > 1:
+            raise ManufacturingError("Pick-and-place coordinates mix incompatible units.")
         side = normalize(row[columns["side"]])
-        if side not in {"top", "toplayer", "topside", "front", "正面", "顶面", "顶层",
-                        "bottom", "bottomlayer", "bottomside", "back", "反面", "底面", "底层"}:
+        if side not in {"t", "top", "toplayer", "topside", "front", "正面", "顶面", "顶层",
+                        "b", "bottom", "bottomlayer", "bottomside", "back", "反面", "底面", "底层"}:
             raise ManufacturingError("Pick-and-place side must identify the top or bottom of the PCB.")
-    return {"encoding":"UTF-16LE","delimiter":"TAB","component_count":len(references)}
+    return {"encoding":"UTF-16LE","delimiter":"TAB","component_count":len(references),
+            "coordinate_units":next(iter(coordinate_units),"unspecified")}
 
 
 def validate_manufacturing_exports(directory: Path, expected_copper_layers: int = 4) -> dict:

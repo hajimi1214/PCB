@@ -56,7 +56,7 @@
 | 工程需求 | 官方 API / 类型 | 本次确认的边界 |
 | --- | --- | --- |
 | 读取原理图网表 | `eda.sch_Netlist.getNetlist(type)` | 有正式类文档；类型和目标画布必须明确 |
-| 导入原理图变更 | `eda.pcb_Document.importChanges(uuid?)` | Promise<boolean>；失败 false；force 参数存在文档矛盾，见后文 |
+| 导入原理图变更 | `eda.pcb_Document.importChanges(uuid?, force?)` | Promise<boolean>；CLI force 可抑制普通确认对话框，仍需运行时验证结果 |
 | 读取 PCB 网络 | `eda.pcb_Net.getAllNets()`、`getNetlist(type)`、`getAllPrimitivesByNet(net, primitiveTypes)` | 可查网络，不代表几何已连通；BETA/当前文档约束仍要核验 |
 | 对比网络 | `eda.sys_Tool.netlistComparison(netlist1, netlist2)` | 有官方方法；不能替代 DRC 和器件数据手册审查 |
 | 读取器件及其焊盘 | `eda.pcb_PrimitiveComponent.getAll()`、`getAllPinsByPrimitiveId(primitiveId)` | 用于位号、封装、焊盘和网络对应；不要按显示顺序匹配 |
@@ -121,7 +121,7 @@
 | 问题 | 本次读取到的冲突/缺口 | 本项目应采用的处理 |
 | --- | --- | --- |
 | 连接方式与产品版本 | 新客户端内置 CLI/MCP，网页版和旧版文档主要使用扩展 Bridge | 客户端>=4.1.60优先原生 CLI/MCP，Bridge 备用；不要要求所有用户安装同一连接插件 |
-| importChanges 的 force 参数 | 备注建议 force=true，但方法签名和固定 types 0.4.30 都只有 uuid? | 记录冲突，不凭备注发送未定义参数；测试工程按实际版本核验，保留交互确认通路 |
+| importChanges 的 force 参数 | 网页类型签名列出 `uuid?: string`，同页备注又明确 CLI 可传 `force=true` 跳过普通确认弹窗并等待完成；固定 types 0.4.30 仅声明 uuid | 固定 CLI action 按官方备注传第二个 `true`，并验证实际器件/网络读回。本机 4.1.100 对已创建的新 Board 仍返回 `false`；同目标的单 UUID 与默认关联调用也失败，因此这个类型/备注差异不是已确认根因 |
 | Node 最低版本 | 人类开发指南写 >=20.5.0；AI 指南和 SDK 1.6.31 package 写 >=20.17.0 | 对此 SDK 以 package engines 为准；不改系统环境来满足研究任务 |
 | 官方 Skill 服务脚本路径 | README 树中仍写 server/index.mjs；真实 package 的 npm run server 指向 scripts/bridge-server.mjs | 以 package 与实际源码为准，不复制陈旧命令 |
 | 网关与较新 API 版本 | Gateway manifest 是 ~3.2.0，当前文档包含 4.1.93/4.1.103 之后接口 | 分别记录网关、EDA、类型版本；网关能连通不代表所有新方法存在 |
@@ -170,3 +170,13 @@
 同一EDA 4.1.100空headless会话实测 `startAutoRouting`、`getAutoJobStatus`、`getAutoJobLog`、`cancelAutoJob` 与 `getRatlines` 都存在。经Windows-MCP打开用户在线工程后，PCB MCP读取324682字节的原生网表，SHA-256验证后存本地。与离线归档逐项比较得到156器件、512 physical pad/net实例、104已分配网络、四个启用铜层完全相符；原主控PCB全量分页ratline为0。此结果确认嘉立创EDA原生连接/布线模型报告全板无未布连接。缓存DRC为 `notChecked`，因此并未核实短路/间距DRC、DFM或功能。运行记录位于忽略目录 `local/eda-runtime/windows-mcp-final-verification.json`。
 
 GUI测试副本中已真实启动原生router job并得到job ID。长时间停在1%后按流程请求取消，状态变为canceled，partial未报告、源码哈希与预览基线相同、remaining ratline为0。用户删除副本后，当前Board/PCB树确认副本不存在且原PCB仍在。它实测了Windows-MCP控制、MCP预览/启动/取消/轮询及清理，自动路由成功终态的真实路径仍待合适的少量未布网络副本验证。
+
+## 11. KiCad 到本地 EPRJ3 转换器（固定 commit，未运行）
+
+对 EasyEDA 组织仓库 `kicad-to-easyeda-eprj3` 的固定 commit `c9ee416a8cf52bae403d70e8fabe6d6b08e52ddd` 做了静态源码审查。README 描述了从 KiCad 原理图/PCB文件生成本地 `.eprj3` 索引、`.esch2` 和 `.epcb2` 文件夹工程，并称可用 `easyeda-pro open --path` 打开。仓库 `research/eda/snapshots/eda-ai-cli.md` 也列明 `open --path` 支持 `.eprj3`。这是一个绕开 KiCad ZIP importer 离线模式要求的潜在本地路径，但本轮没有执行转换器或调用 `open`。
+
+转换器从原理图文件内嵌 `lib_symbols` 生成 `SYMBOL`/`DEVICE` 记录；从 PCB 中每个已放置封装实例创建独立 `FOOTPRINT`/`DEVICE`，并把 pad number、生成的物理 Pad ID、component ID 和网络名写为 `PAD_NET`。源码含底面封装镜像、层名映射、Edge.Cuts 拼接、track/via/zone/keepout 转换逻辑。PCB路径包含源器件坐标、走线、过孔和铺铜，因此输出不得直接作为盲布局优化器输入。转换器还可用 `.kicad_sym`/`.pretty`库生成 `.elibz2`，但这个库转换流程也未运行。
+
+原理图侧实例的 `FootprintName.uuid` 明确为空，原理图生成的 Device 与 PCB 内嵌 Device/Footprint 也使用独立生成 UUID。尽管 PCB 记录包含物理 `PAD_NET`，转换器源码本身不证明跨原理图和 PCB 的 Pro Device/Footprint UUID 身份一致，也不替代打开后的原生 SCH/PCB PAD_NET 多重集比较。一个仅含原理图的输入目录可能生成没有 PCB 文档的 EPRJ3 项目，但之后在当前 Pro 4.1.100 在线会话中创建空 PCB、分配封装并验证 pad/net 映射均尚未测试。
+
+README 将转换标为 best-effort，列出未迁移的 3D 模型、网类语义、SPICE 和自定义规则。转换器读取 KiCad 所用铜层并生成内层记录，但内层厚度采用模板值后以 core 调整总板厚，不能据此认证每层材料、实际压合叠层或阻抗。文件哈希与许可证范围见 `sources.json` 的 `eda-kicad-to-easyeda-eprj3-converter` 及 `snapshots/kicad-to-easyeda-eprj3-c9ee416-2026-12-03-v2/source-manifest.json`。

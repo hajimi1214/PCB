@@ -1,7 +1,7 @@
 {
   "name": "pcb",
-  "version": "0.4.0",
-  "description": "Sourced PCB design knowledge, JLCEDA Pro working-copy editing and native autorouting, with local Windows-MCP control.",
+  "version": "0.4.1",
+  "description": "PCB placement optimization, sourced design knowledge, JLCEDA Pro working-copy editing and native autorouting, with local Windows-MCP control.",
   "author": {
     "name": "PCB project contributors"
   },
@@ -10,8 +10,8 @@
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "PCB",
-    "shortDescription": "Research and edit PCB copies with JLCEDA Pro routing",
-    "longDescription": "Research PCB constraints, inspect native netlists and physical pad connectivity, use JLCEDA Pro to make finite working-copy edits and run the native autorouter, and control the desktop through an allowlisted local Windows-MCP server. Router jobs require explicit net/layer selection and report terminal/ratline state. DRC, manufacturing and functional evidence remain separate checks.",
+    "shortDescription": "Optimize placements and route JLCEDA Pro PCB copies",
+    "longDescription": "Build hash-bound offline placement candidates, independently verify modeled geometry and record experiments. Research PCB constraints, inspect native netlists and physical pad connectivity, use JLCEDA Pro to make finite working-copy edits and run the native autorouter, and control the desktop through an allowlisted local Windows-MCP server. Router jobs require explicit net/layer selection and report terminal/ratline state. DRC, manufacturing and functional evidence remain separate checks.",
     "developerName": "PCB project contributors",
     "category": "Developer Tools",
     "defaultPrompt": [

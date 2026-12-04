@@ -4,7 +4,7 @@
 
 - 本项目根目录为本文件所在目录；用户要求它与同级其他项目完全独立。不要搜索、读取或修改同级项目，不要引入它们的代码、资料或配置。
 - 产品名 **PCB**。用户已确认目标是 **嘉立创 EDA 专业版**，第一阶段为 **4 层 MCU 控制板**。
-- 当前有资料库、`.epro2`解析器、固定EDA观察/DRC动作及受约束的副本绘板流程：原生工程复制、有限编辑、嘉立创原生异步自动布线、飞线读取、取消/导出和制造资料预检。副本编辑/路由成功路径尚未在真实板完整验收。测试副本在 4.1.105 网页中 fresh DRC 141 项、0 问题；Gerber 界面报告生成成功，但本地下载未确认，MCP 制造导出端到端仍未验证。当前副本清理待办；没有已验收的4层MCU成果。
+- 当前有资料库、`.epro2`解析器、固定EDA观察/DRC动作及受约束的副本绘板流程：原生工程复制、有限编辑、嘉立创原生异步自动布线、飞线读取、取消/导出和制造资料预检。已在隔离副本上真实验证制造导出、fresh DRC、零 ratline、原生铜区读回及声明网表比较，未完成整板设计验收。测试 Board 清理后发现孤立 PCB/SCH，经用户授权删除后，项目树确认 Board/PCB/SCH 克隆均已移除且原始对象保留。详细边界见 `docs/phase-3-report.md`。
 
 ## 每次继续任务
 
@@ -23,13 +23,13 @@
 
 ## Codex 插件
 
-本地插件清单在 .agents/plugins/marketplace.json；PCB MCP提供24个工具，Windows-MCP在项目本地隔离环境运行。原生自动布线必须显式选择网络和启用SIGNAL层，保留已有走线，轮询job终态并读取全量飞线。全板ratline为零可报告EDA原生引擎判定布线完成，DRC、短路/间距、电气和制造验收仍分别核实。测试副本清理待完成，原板未修改几何。完整规则见 docs/drawing.md。
+本地插件清单在 .agents/plugins/marketplace.json；仓库 PCB MCP catalog 与 `.mcp.json` 声明55个工具，当前已加载宿主仍为37个，reload 后才能发现新入口；Windows-MCP在项目本地隔离环境运行。PCB-IR 提供只读解析、带捕获回执的原理图/PCB原生网表比较和规则包验证。`pcb_placement_run` 对本地哈希绑定问题执行插件布局优化器和独立验证，写入忽略目录中的不可覆盖实验回执，不操作 EDA。输入 SHA 绑定字节，不认证问题文件内的来源和规则声明。DrawingService 内部 `prepare_placement_candidate` 可将已重放验证且通过全部硬门槛的候选绑定至目标回执，走一个最多64器件的原子Action、原生保存和独立CLI重开读回；当前没有MCP orchestration入口，也没有可通过门槛的RP2040候选及真实target/crosswalk/frame回执，禁止将mock/runtime测试称为真实EDA验收。原生自动布线必须显式选择网络和启用SIGNAL层，保留已有走线，轮询job终态并读取全量飞线。全板ratline为零可报告EDA原生引擎判定布线完成，DRC、短路/间距、电气和制造验收仍分别核实。测试副本与克隆文档已清理，原板未修改几何。完整规则见 docs/drawing.md 和 docs/pcb-ir.md。
 
 显式 `pcb_eda_drc(run=true)` 会重算原生DRC，不替代电气/制造验收。用户原始归档只读，`.epro2`不得改名为原生索引；本地原生复制只支持`.eprj2`、完整`.eprj3`目录，未隐含云端上传或新建账户工程。
 
 MCP工具清单由`.mcp.json`声明，测试必须和server catalog一致。GUI测试板副本工具增加于0.3，用于用户明确要求在已有在线项目里隔离副本测试。原生 ratline 为零可以记录该EDA认为所有网络没有未布连接；这属于布线完成证据，不等于DRC、制造或功能验收。记录最近的整板ratline=0以及netlist/离线pad-net多重集匹配结果。
 
-实时画布读取必须指定 session、工程、焦点文档与 PCB UUID；目标漂移、API 版本不符、返回缺字段时停止。内容寻址网表证据保存到 Git 忽略目录 `local/eda-snapshots/`，MCP 返回哈希/大小，不把整张板网表直接注入上下文。CLI/Bridge 成功不等于原理图/PCB等价；当前没有 pin/net 比较或几何连通验证。
+实时画布读取必须指定 session、工程、焦点文档与 PCB UUID；目标漂移、API 版本不符、返回缺字段时停止。内容寻址网表证据保存到 Git 忽略目录 `local/eda-snapshots/`，MCP 返回哈希/大小，不把整张板网表直接注入上下文。`pcb_ir_compare_schematic_netlist` 与 `pcb_ir_compare_native_netlist` 分别验证原生 SCH/PCB 的声明多重集；CLI/Bridge 成功不等于比较通过，也不验证铜几何连通、DRC、制造或功能。
 
 需要 Codex 信任此项目并在加载插件后重新开启会话；当前工具清单不会热加载。不要把此本地插件配置复制到用户全局设置。仅由明确会话UUID调用固定action，禁止raw JS/eval。需要UI控制时必须有用户对该界面的明确授权；只可打开、切换和使用目标应用窗口，不关闭用户会话。
 

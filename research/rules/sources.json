@@ -536,5 +536,201 @@
         "short_quote": "layouts can be used as guides for the actual system board layout."
       }
     ]
+  },
+  {
+    "id": "rules-jlc-impedance-stackup-recheck-2026-12-01",
+    "url": "https://jlcpcb.com/impedance",
+    "final_url": "https://jlcpcb.com/impedance",
+    "bytes": 340143,
+    "content_type": "text/html; charset=utf-8",
+    "sha256": "ce878202dc6a91d6154aa032056206faba53dcff38906a17401501a129941fcf",
+    "local_path": "research/rules/snapshots/jlc-impedance-2026-12-01.html",
+    "retrieved_at": "2026-12-01T13:54:31+00:00",
+    "title": "Controlled Impedance PCB Layer Stackup - JLCPCB (live 2026-12-01 check)",
+    "authority": "JLCPCB official impedance-control stackup page",
+    "license_or_terms": "Copyright remains with JLCPCB; full-page redistribution terms were not verified. Retained as a local research snapshot.",
+    "claims": [
+      "The live page contains 18 distinct 4-layer impedance-control stackup model IDs.",
+      "JLC04161H-7628 uses 7628*1 prepreg at 0.21040 mm and a 1.065 mm core, with 0.035 mm outer copper and 0.0152 mm inner copper.",
+      "JLC04161H-3313 uses 3313*1 prepreg at 0.09940 mm and a 1.265 mm core, with 0.035 mm outer copper and 0.0152 mm inner copper."
+    ],
+    "evidence": [
+      {
+        "locator": "4-Layer Impedance Control Stackup model inventory",
+        "quote": "JLC04161H-7628, JLC04161H-3313 and 16 additional four-layer model IDs are listed."
+      },
+      {
+        "locator": "JLC04161H-7628 Stackup table",
+        "quote": "Prepreg 7628*1 0.21040mm; Core 1.065mm"
+      },
+      {
+        "locator": "JLC04161H-3313 Stackup table",
+        "quote": "Prepreg 3313*1 0.09940mm; Core 1.265mm"
+      }
+    ],
+    "limitations": [
+      "The page contains multiple four-layer constructions and does not identify the user's intended order.",
+      "No target-board impedance calculation or production order confirmation was performed.",
+      "The snapshot is a live-page version and may contain dynamic content; the original 2026-11-21 snapshot remains preserved."
+    ],
+    "text_path": "research/rules/snapshots/jlc-impedance-2026-12-01.txt"
+  },
+  {
+    "id": "rules-onsemi-ncp1117-thermal-datasheet",
+    "url": "https://www.onsemi.com/download/data-sheet/pdf/ncp1117-d.pdf",
+    "final_url": "https://www.onsemi.com/download/data-sheet/pdf/ncp1117-d.pdf",
+    "bytes": 1750668,
+    "content_type": "application/pdf",
+    "sha256": "d51e724955aba04f24068464a940c122ac366d60ba191dcc3271e2e116a62ecd",
+    "local_path": "research/rules/snapshots/onsemi-ncp1117-datasheet-2026-12-01.pdf",
+    "retrieved_at": "2026-12-01T13:58:21+00:00",
+    "title": "NCP1117 / NCP1117ST33T3G Linear Voltage Regulator Datasheet",
+    "authority": "onsemi official product datasheet",
+    "license_or_terms": "Copyright retained by onsemi; no separate redistribution license identified. Full PDF retained as a local research snapshot.",
+    "claims": [
+      "PDF p.2 lists SOT-223 case 318H thermal resistance RθJA=160 °C/W at minimum-size pad and RθJC=15 °C/W, with operating ambient 0 to 125 °C and maximum junction temperature 150 °C.",
+      "PDF p.10 gives PD=(TJ(max)-TA)/RθJA, describes PCB copper as a heat spreader and states actual RθJA varies with copper shape, heat sources and airflow.",
+      "PDF p.9 requires output capacitor of at least 4.7 µF with specified ESR range and recommends input capacitance in stated source-distance conditions."
+    ],
+    "evidence": [
+      {
+        "locator": "PDF p.2, Thermal Characteristics table",
+        "quote": "Thermal Resistance, Junction-to-Ambient (Note 1) 160 °C/W"
+      },
+      {
+        "locator": "PDF p.2, Thermal Characteristics table",
+        "quote": "Thermal Resistance, Junction-to-Case 15 °C/W"
+      },
+      {
+        "locator": "PDF p.10, Power Dissipation",
+        "quote": "The maximum power dissipation for a device is calculated by the following formula"
+      },
+      {
+        "locator": "PDF p.9, Output Capacitor",
+        "quote": "The output capacitor is required to maintain stability and transient response of the regulator."
+      }
+    ],
+    "limitations": [
+      "RθJA depends on the datasheet test-board copper pattern and conditions; it is not an allowable board temperature or a target-board thermal guarantee.",
+      "Target regulator dissipation requires actual input/output voltage, load, ambient, copper geometry, airflow and enclosure.",
+      "The source provides no numeric capacitor placement distance, full target-board PI result, or thermal pass for the RP2040 example."
+    ],
+    "text_path": "research/rules/snapshots/onsemi-ncp1117-datasheet-2026-12-01.txt"
+  },
+  {
+    "id": "rules-jlc-impedance-calculator-guide-2026-12-02",
+    "url": "https://jlcpcb.com/help/article/user-guide-to-the-jlcpcb-impedance-calculator",
+    "final_url": "https://jlcpcb.com/help/article/user-guide-to-the-jlcpcb-impedance-calculator",
+    "bytes": 120169,
+    "content_type": "text/html; charset=utf-8",
+    "sha256": "f33cb44092bd884c4ed967bfa10f9dfb34eca51e074bfc1651ca1c5404f60409",
+    "local_path": "research/rules/snapshots/jlc-impedance-calculator-guide-2026-12-02.html",
+    "retrieved_at": "2026-12-02T03:07:00Z",
+    "title": "User Guide to the JLCPCB Impedance Calculator",
+    "authority": "JLCPCB official PCB technical-guidelines article",
+    "license_or_terms": "Copyright remains with JLCPCB; full-page redistribution terms were not verified. Full HTML is retained only as a local research snapshot.",
+    "claims": [
+      "The official calculator takes layer count, finished thickness, copper weights, target impedance, conductor spacing and coplanar conductor-to-ground gap as inputs.",
+      "The guide states that 4-to-8-layer calculations assume Nan Ya Plastics NP-155F and that the correct material should be selected when ordering for calculated parameters to give accurate impedances.",
+      "The guide says calculator values are for reference and may be adjusted."
+    ],
+    "evidence": [
+      {
+        "locator": "User Interface, Impedance Calculator inputs",
+        "quote": "computes track width values and recommended stack-ups from user-input values"
+      },
+      {
+        "locator": "Notes, four-to-eight-layer calculation material",
+        "quote": "Results for 4- to 8-layer boards are calculated assuming Nan Ya Plastics NP-155F core material"
+      },
+      {
+        "locator": "Calculation Parameters Used, note",
+        "quote": "The values provided above are for reference only"
+      }
+    ],
+    "limitations": [
+      "The guide describes calculator assumptions and result interpretation; it is not an order-specific fabrication approval or measured impedance report.",
+      "Selecting a matching material, stackup model and target-board reference geometry remains necessary for applying calculator outputs."
+    ]
+  },
+  {
+    "id": "rules-jlc-impedance-calculator-rp2040-7628-2026-12-02",
+    "url": "https://jlcpcb.com/pcb-impedance-calculator",
+    "final_url": "https://jlcpcb.com/pcb-impedance-calculator",
+    "bytes": 81192,
+    "content_type": "text/html; charset=utf-8",
+    "sha256": "2fa784ddb2bcd1b340856d1c29b6ae1114abc34d305d2cc154747da4247894ff",
+    "local_path": "research/rules/snapshots/jlc-impedance-calculator-page-2026-12-02.html",
+    "retrieved_at": "2026-12-02T03:07:00Z",
+    "title": "Controlled Impedance Calculator - JLCPCB",
+    "authority": "JLCPCB official impedance calculator, result observed through its public UI",
+    "license_or_terms": "Copyright remains with JLCPCB; full-page redistribution terms were not verified. Full HTML is retained only as a local research snapshot.",
+    "result_receipt": {
+      "path": "research/rules/jlc-impedance-calculator-result-2026-12-02.json",
+      "sha256": "ebdbffa908a7082192351a76621c69db55a51c86f631cf62b854c886229896d7"
+    },
+    "claims": [
+      "For the conditional rigid 4-layer, 1.6 mm, internal 0.5 oz and external 1 oz input, the calculator displayed a 9.74 mil (0.247396 mm) trace width for a 90 ohm non-coplanar differential pair on L1 referenced to L2 at 0.15 mm spacing.",
+      "On the selected JLC04161H-7628 standard stackup result tab, the calculator displayed nominal finished thickness 1.59 mm ±10%, 7628 RC49% 0.2104 mm prepreg, 1.065 mm core, 0.035 mm outer copper and 0.0152 mm inner copper.",
+      "The result is a public challenge calculation under explicit model assumptions, not a confirmed customer order stackup, production signoff or measured impedance."
+    ],
+    "evidence": [
+      {
+        "locator": "Calculator input row and selected JLC04161H-7628 result tab",
+        "quote": "90 ohm Differential Pair (Non coplanar), L1 over L2, 5.91 mil spacing -> 9.74 mil width"
+      },
+      {
+        "locator": "Selected JLC04161H-7628 standard result tab",
+        "quote": "Standard/Finished thickness 1.59mm±10%; 7628 RC49% 8.6mil; core 1.0650mm"
+      }
+    ],
+    "limitations": [
+      "The calculator thickness input was 1.6 mm while the selected stackup tab identifies nominal finished thickness 1.59 mm ±10%.",
+      "The official guide assumes NP-155F for 4-to-8-layer calculations and states that the correct material must be selected when ordering; this result is conditional on that model.",
+      "The calculator guide says displayed values are for reference and may be adjusted. The observation does not establish the actual target-board stackup, reference-plane continuity, manufacturing impedance tolerance, field-solver result, fabrication signoff or measured impedance.",
+      "L2 is a valid reference only when the target design provides an associated ground plane and otherwise meets the calculator's assumptions."
+    ]
+  },
+  {
+    "id": "rules-rp2040-datasheet-release13-2026-12-02",
+    "url": "https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf",
+    "final_url": "https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf",
+    "bytes": 6780766,
+    "content_type": "application/pdf",
+    "sha256": "a4c31537d6052d2b83a12c0d550b1e0a172ca12a342d3dee40d8d03416028b4d",
+    "local_path": "research/rules/snapshots/rp2040-datasheet-release13-2026-12-02.pdf",
+    "retrieved_at": "2026-12-02T11:22:29Z",
+    "title": "RP2040 Datasheet Release 13",
+    "authority": "Raspberry Pi official RP2040 datasheet, Release 13, build date 19 November 2026",
+    "license_or_terms": "PDF colophon identifies CC BY-ND 4.0 and additionally grants use of Raspberry Pi resources solely in conjunction with Raspberry Pi products. This snapshot is retained locally for research on the RP2040 challenge only. Do not publish altered material or apply this source to unrelated products.",
+    "claims": [
+      "PDF pp. 599-600, Table 658 reports several seconds of average RP2040 rail current for four named software use cases, including BOOTSEL active/idle, dormant, and sleep.",
+      "The BOOTSEL-active row reports average DVDD current 9.4 mA typical and 14.7 mA maximum, IOVDD 1.2 mA and 4.3 mA, and USB_VDD 1.4 mA and 2.0 mA.",
+      "PDF p. 599 says typical values describe a typical device at room temperature and nominal voltage, while maximum values describe worst-case device, temperature, and voltage conditions. Both are averaged over several seconds.",
+      "The datasheet shows MCU use-case currents only and does not specify the active design firmware, external flash/header loads, whole-board power budget, target decoupling transient, thermal dissipation, or PI acceptance limits."
+    ],
+    "evidence": [
+      {
+        "locator": "PDF p. 599, Section 5.7.2, Table 658 introduction",
+        "quote": "Table 658 has two columns per power supply, Typical Average Current and Maximum Average Current.",
+        "claim": "The table records multi-second average currents for selected named MCU software use cases, not instantaneous or whole-board power demand."
+      },
+      {
+        "locator": "PDF p. 600, Table 658, BOOTSEL mode - Active row",
+        "quote": "9.4, 14.7, 1.2, 4.3, 1.4, 2.0 mA",
+        "claim": "These values correspond respectively to typical/max average DVDD, IOVDD, and USB_VDD currents in the specified BOOTSEL-active use case."
+      },
+      {
+        "locator": "PDF p. 2, Colophon and legal disclaimer",
+        "quote": "solely in conjunction with the Raspberry Pi products",
+        "claim": "This retained datasheet is used only as source context for the RP2040-based challenge."
+      }
+    ],
+    "limitations": [
+      "Table 658 is not a transient load profile, firmware-independent maximum, external-flash or expansion-header load, or complete system current budget.",
+      "It provides no target PCB copper, enclosure, ambient temperature, airflow, regulator loss, junction temperature, thermal resistance, or pass criteria.",
+      "Datasheet CC BY-ND and product-use terms constrain this source to the Raspberry Pi product context. It is not used to infer rules for unrelated MCU designs.",
+      "No new numerical PI or thermal hard constraint is derived from these current figures."
+    ]
   }
 ]

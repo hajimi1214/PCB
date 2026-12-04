@@ -1206,5 +1206,114 @@
         "short_quote": "网表文件数据"
       }
     ]
+  },
+  {
+    "id": "eda-pro-lib-device-create-api",
+    "url": "https://prodocs.lceda.cn/cn/api/reference/pro-api.lib_device.create.html",
+    "local_path": "research/eda/snapshots/eda-pro-lib-device-create-api-2026-11-29.html",
+    "sha256": "4d7f860fd5dbb762f510cec9260f6b4ff31bf26e4a5c21aa8179863c553a4ea7",
+    "retrieved_at": "2026-11-29T15:50:22.623605+00:00",
+    "title": "LIB_Device.create API",
+    "authority": "嘉立创 EDA 官方 Pro API 文档",
+    "license_or_terms": "官方文档版权归原作者；完整快照仅本地研究保存，未确认再分发许可。",
+    "claims": [
+      "The documented API can create a Device from a library UUID, name, symbol/footprint association, description and properties.",
+      "The signature has no explicit Pin-to-Pad mapping parameter."
+    ],
+    "limitations": [
+      "The documentation explicitly marks this API BETA and says not to use it in a formal environment.",
+      "Runtime presence has not yet been verified with the active Pro build, and the method has not been invoked."
+    ],
+    "evidence": [
+      {
+        "locator": "LIB_Device.create() method, status note",
+        "short_quote": "请不要将它用于任何正式环境"
+      },
+      {
+        "locator": "LIB_Device.create() method, association signature",
+        "short_quote": "symbols?: Array<ILIB_DeviceSymbolAssociationItem>; footprints?: Array<ILIB_DeviceFootprintAssociationItem>"
+      }
+    ]
+  },
+  {
+    "id": "eda-pro-sch-primitivecomponent-modify-api",
+    "url": "https://prodocs.lceda.cn/cn/api/reference/pro-api.sch_primitivecomponent.modify.html",
+    "local_path": "research/eda/snapshots/eda-pro-sch-primitivecomponent-modify-api-2026-11-29.html",
+    "sha256": "7a9b28e4720a02e46df921ef9f3fd33890f0f2956906950ac11b10e87758ac65",
+    "retrieved_at": "2026-11-29T15:50:22.740714+00:00",
+    "title": "SCH_PrimitiveComponent.modify API",
+    "authority": "嘉立创 EDA 官方 Pro API 文档",
+    "license_or_terms": "官方文档版权归原作者；完整快照仅本地研究保存，未确认再分发许可。",
+    "claims": [
+      "The documented component modification interface can update component identity fields, symbol, footprint and otherProperty values."
+    ],
+    "limitations": [
+      "The documentation marks this API BETA and says not to use it in a formal environment.",
+      "The documented signature does not explicitly identify a Device UUID field; runtime behavior and an exact safe update path remain unverified."
+    ],
+    "evidence": [
+      {
+        "locator": "SCH_PrimitiveComponent.modify() method, status note",
+        "short_quote": "此 API 当前处于 BETA 预览状态"
+      },
+      {
+        "locator": "SCH_PrimitiveComponent.modify() method, property signature",
+        "short_quote": "otherProperty?: Record<string, string | number | boolean>"
+      }
+    ]
+  },
+  {
+    "id": "eda-kicad-to-easyeda-eprj3-converter",
+    "url": "https://github.com/easyeda/kicad-to-easyeda-eprj3/tree/c9ee416a8cf52bae403d70e8fabe6d6b08e52ddd",
+    "local_path": "research/eda/snapshots/kicad-to-easyeda-eprj3-c9ee416-2026-12-03-v2/source-manifest.json",
+    "sha256": "20078748b95de797a6e1d50eb1a2a925fbbcd90c3b09d9b81a694a0ae7c9973b",
+    "retrieved_at": "2026-12-02T17:04:59+00:00",
+    "title": "EasyEDA Pro EPRJ3 local project converter from KiCad, fixed source commit",
+    "authority": "EasyEDA GitHub organization repository, pinned commit c9ee416a8cf52bae403d70e8fabe6d6b08e52ddd; repository documentation and source code, not a runtime certification",
+    "license_or_terms": "Repository Apache-2.0; vendored scripts/lib/eprj3.js and scripts/lib/utils.js are identified by the repository as MIT-licensed and their license text is archived. Snapshot stores selected source/document files only; no example PCB/SCH or bundled example library is included.",
+    "claims": [
+      "README documents conversion of KiCad project files into a local EPRJ3 folder containing a project index, schematic documents and PCB documents, which it says can be opened by EasyEDA Pro.",
+      "The converter embeds schematic SYMBOL/DEVICE records and PCB FOOTPRINT/DEVICE records, then creates PCB PAD_NET records keyed by component, pad number and generated physical pad identity.",
+      "The package metadata identifies version 1.0.9, Node.js >=18 and no npm dependencies.",
+      "A schematic instance FootprintName UUID is empty and PCB-generated Device/Footprint UUIDs are independent, so source claims do not establish cross-document native library identity."
+    ],
+    "limitations": [
+      "Static source review only. Converter code was not run, no EPRJ3 output was generated, and no project was opened in Pro 4.1.100.",
+      "Converting a KiCad PCB carries reference placements, copper routes, vias and zones into the output. Those reference geometries must not enter the blind placement optimizer.",
+      "A schematic-only conversion could avoid writing reference PCB geometry, but blank target PCB creation and Pro-side footprint/device resolution remain unverified.",
+      "The README calls conversion best-effort and explicitly excludes 3D models, full net-class semantics, SPICE models and custom rules; unsupported elements may be skipped with warnings.",
+      "The converter derives inner copper layers and adjusts a template stackup to match total board thickness, but does not import physical dielectric material and thickness for each layer.",
+      "The converter adjusts a template stackup to match total KiCad board thickness but does not import physical dielectric material/thickness data per layer."
+    ],
+    "evidence": [
+      {
+        "locator": "README.md, project conversion features and browser/local workflow",
+        "short_quote": "generates a complete eprj3 folder project"
+      },
+      {
+        "locator": "scripts/lib/schematic-convert.js, ensureSymbolDoc and schematic COMPONENT emission",
+        "short_quote": "FootprintName uuid may be empty because the schematic is not bound to a specific PCB footprint document yet"
+      },
+      {
+        "locator": "scripts/lib/pcb-convert.js, ensureFootprintDoc and convertFootprint",
+        "short_quote": "Library docs carry no instance nets — nets are wired per placement via PAD_NET"
+      },
+      {
+        "locator": "README.md, Conversion Coverage (best-effort)",
+        "short_quote": "Not migrated: 3D models, net classes, SPICE models, custom rules"
+      },
+      {
+        "locator": "package.json; LICENSE; build/licenses/easyeda-eprj3-skill-LICENSE.txt",
+        "short_quote": "version 1.0.9; Apache-2.0 repository license; MIT vendored core license"
+      },
+      {
+        "locator": "repository source-manifest.json",
+        "short_quote": "21 selected files with byte lengths and SHA-256 hashes; example CAD data excluded"
+      },
+      {
+        "locator": "research/eda/snapshots/eda-ai-cli.md:268-271",
+        "short_quote": "easyeda-pro open --path supports .eprj/.eprj2/.eprj3/.elib"
+      }
+    ]
   }
 ]

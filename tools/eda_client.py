@@ -9,9 +9,12 @@ import hashlib
 import ipaddress
 import json
 import math
+import os
 import re
+import select
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -26,27 +29,77 @@ BRIDGE_PORTS = tuple(range(49620, 49630))
 MAX_OUTPUT_BYTES = 8 * 1024 * 1024
 MAX_SCRIPT_BYTES = 256 * 1024
 MAX_ARGS_BYTES = 32 * 1024
+CLI_CODE_ARGUMENT_LIMIT = 12 * 1024
+MAX_ACTION_TIMEOUT_SECONDS = 600
 MAX_JSON_DEPTH = 64
 READ_ONLY_ACTIONS = frozenset({
-    "inspect_environment", "inspect_project", "inspect_project_by_slug", "open_project_schematic_page", "inspect_reference_library_items", "inspect_project_library_item", "export_connectivity", "inspect_drc", "inspect_source_stability", "inspect_ratlines",
+                             "inspect_environment", "inspect_project", "inspect_project_by_slug", "inspect_copper", "inspect_component_physical_pads", "capture_target_mounting_holes", "open_project_by_uuid", "open_project_schematic_page", "inspect_reference_library_items", "inspect_project_library_item", "verify_component_library_bindings", "capture_device_library_sources", "probe_device_package_by_uuid", "search_device_library_exact_names", "capture_library_mapping_sources", "capture_pcb_component_snapshot", "capture_schematic_pin_snapshot", "capture_native_netlist", "capture_pcb_live_model", "capture_schematic_live_pins", "export_connectivity", "inspect_drc", "inspect_source_stability", "inspect_ratlines",
+                             "inspect_import_diagnostics", "verify_board_outline",
 })
 DRAWING_ACTIONS = frozenset({"focus_working_copy", "drawing_state", "apply_drawing_batch", "export_drawing_copy",
                              "start_auto_route", "auto_route_status", "cancel_auto_route", "open_project_pcb",
+                             "auto_layout_board",
+                             "start_native_auto_layout", "native_auto_layout_status",
+                             "start_auto_layout_job", "auto_layout_job_status",
+                             "set_test_board_copper_layers",
+                             "copy_test_board_outline",
+                             "create_empty_pcb_for_schematic_only_board",
+                             "mark_rp2040_source_no_connect",
+                             "create_exact_project_device",
+                             "rebuild_copper_regions",
+                             "rebuild_one_copper_pour",
                              "create_gui_pcb_copy", "delete_gui_pcb_copy", "export_manufacturing",
                              "import_reference_project", "create_board_from_schematic", "initialize_layout_board",
-                             "associate_reference_layout_board", "register_visual_layout_target"})
+                              "associate_reference_layout_board", "register_visual_layout_target", "verify_imported_board",
+                              "import_local_epro2", "import_local_kicad_zip", "import_cloud_epro2"})
+RP2040_LOCAL_KICAD_ARCHIVE_RELATIVE = Path(
+    "local/board-challenges/sources/rp2040-minimal-pro-global-label-compat-v3.zip"
+)
+RP2040_LOCAL_KICAD_ARCHIVE_SHA256 = "a49c3ab0da454da47ebed2c734300f9ea2842bc99baf99967485f60f3f8be83c"
 
 ACTION_ARGUMENTS = {
     "focus_working_copy": {"pcb_uuid": str, "expected_project_uuid": str},
     "drawing_state": {"pcb_uuid": str, "expected_project_uuid": str},
+    "verify_board_outline":{"expected_project_uuid":str,"expected_document_uuid":str,"pcb_uuid":str,
+        "outline_primitive_id":str,"outline_points_mil":list,"outline_width_mil":float},
+    "auto_layout_board":{"pcb_uuid":str,"expected_project_uuid":str,"expected_source_sha256":str,"attempt_id":str},
+    "start_native_auto_layout":{"pcb_uuid":str,"expected_project_uuid":str,"expected_source_sha256":str,"attempt_id":str},
+    "native_auto_layout_status":{"pcb_uuid":str,"expected_project_uuid":str,"expected_source_sha256":str,"job_id":str},
+    "start_auto_layout_job":{"pcb_uuid":str,"expected_project_uuid":str,"expected_source_sha256":str,"attempt_id":str},
+    "auto_layout_job_status":{"pcb_uuid":str,"expected_project_uuid":str,"expected_source_sha256":str,"job_id":str},
+    "set_test_board_copper_layers":{"pcb_uuid":str,"expected_project_uuid":str,"expected_source_sha256":str,"attempt_id":str},
+    "copy_test_board_outline":{"source_pcb_uuid":str,"source_schematic_uuid":str,"pcb_uuid":str,
+                                "target_schematic_uuid":str,"expected_project_uuid":str,
+                                "expected_target_source_sha256":str,"attempt_id":str},
+    "create_empty_pcb_for_schematic_only_board":{"expected_project_uuid":str,"board_name":str,
+                                "schematic_uuid":str,"page_uuid":str,"attempt_id":str},
+    "mark_rp2040_source_no_connect":{"expected_project_uuid":str,"board_name":str,"pcb_uuid":str,
+                                "schematic_uuid":str,"page_uuid":str,"source_sha256":str,"attempt_id":str},
+    "rebuild_copper_regions": {"pcb_uuid": str, "expected_project_uuid": str,
+                               "expected_source_sha256": str, "attempt_id": str},
+    "rebuild_one_copper_pour": {"pcb_uuid": str, "expected_project_uuid": str,
+                                "expected_source_sha256": str, "expected_non_pour_sha256": str,
+                                "pour_id": str, "expected_layer": int, "expected_net": str, "attempt_id": str},
     "apply_drawing_batch": {"pcb_uuid": str, "expected_project_uuid": str, "expected_source_sha256": str,
-                            "plan_id": str, "operations": list},
+                            "plan_id": str, "operations": list, "constraints": dict,
+                            "operation_profile": str, "placement_candidate_id": str,
+                            "expected_component_ids": list},
     "export_drawing_copy": {"pcb_uuid": str, "expected_project_uuid": str, "expected_source_sha256": str,"artifact_path":str},
     "export_manufacturing": {"pcb_uuid":str,"expected_project_uuid":str,"expected_source_sha256":str,"artifact_directory":str},
     "import_reference_project": {"source_path":str,"project_slug":str,"project_friendly_name":str,"file_type":str,"destination":str},
-    "create_board_from_schematic": {"expected_project_uuid":str,"source_board_name":str,"source_pcb_uuid":str,"schematic_uuid":str},
+    "import_local_epro2":{"source_path":str,"project_directory":str,"expected_source_sha256":str},
+    "import_local_kicad_zip":{"source_path":str,"project_directory":str,"expected_source_sha256":str},
+    "import_cloud_epro2":{"source_path":str,"expected_source_sha256":str,"project_slug":str,"project_friendly_name":str},
+    "create_board_from_schematic": {"expected_project_uuid":str,"source_board_name":str,"source_pcb_uuid":str,"schematic_uuid":str,
+                                     "expected_component_count":int,"expected_schematic_component_count":int,
+                                     "expected_pin_count":int,"expected_connectivity_signature_sha256":str},
+    "verify_imported_board": {"expected_project_uuid":str,"expected_document_uuid":str,"pcb_uuid":str,
+                              "source_board_name":str,"source_pcb_uuid":str,"source_schematic_uuid":str,
+                              "layout_board_name":str,"layout_schematic_uuid":str,
+                              "expected_enabled_signal_layer_ids":list},
     "initialize_layout_board": {"expected_project_uuid":str,"source_board_name":str,"source_pcb_uuid":str,"source_schematic_uuid":str,
-                                "layout_board_name":str,"layout_pcb_uuid":str,"layout_schematic_uuid":str},
+                                "layout_board_name":str,"layout_pcb_uuid":str,"layout_schematic_uuid":str,
+                                "expected_component_count":int,"expected_pin_count":int,"expected_connectivity_signature_sha256":str},
     "associate_reference_layout_board":{"expected_project_uuid":str,"source_board_name":str,"source_pcb_uuid":str,
                                 "source_schematic_uuid":str,"layout_pcb_uuid":str,"layout_schematic_uuid":str},
     "register_visual_layout_target":{"expected_project_uuid":str,"source_board_name":str,"source_pcb_uuid":str,
@@ -57,13 +110,37 @@ ACTION_ARGUMENTS = {
     "open_project_pcb": {"pcb_uuid":str,"expected_project_uuid":str},
     "create_gui_pcb_copy":{"source_pcb_uuid":str,"expected_project_uuid":str},
     "delete_gui_pcb_copy":{"source_pcb_uuid":str,"source_schematic_uuid":str,"expected_project_uuid":str,
-                            "copy_board_name":str,"copy_pcb_uuid":str,"copy_schematic_uuid":str},
+                            "copy_board_name":str,"copy_pcb_uuid":str,"copy_schematic_uuid":str,
+                            "additional_test_documents":list},
     "inspect_environment": {"expected_document_uuid": str},
+    "inspect_import_diagnostics": {},
+    "inspect_copper": {"pcb_uuid": str, "expected_project_uuid": str, "pour_id": str},
+    "inspect_component_physical_pads":{"expected_project_uuid":str,"expected_document_uuid":str,"pcb_uuid":str,"designators":list},
+    "capture_target_mounting_holes":{"expected_project_uuid":str,"expected_document_uuid":str,
+        "pcb_uuid":str,"board_name":str,"schematic_uuid":str},
+    "open_project_by_uuid": {"expected_project_uuid": str},
     "inspect_project": {"expected_project_uuid": str, "expected_document_uuid": str},
     "inspect_project_by_slug": {"project_slug":str},
     "open_project_schematic_page":{"expected_project_uuid":str,"board_name":str,"pcb_uuid":str,"schematic_uuid":str,"page_uuid":str},
     "inspect_reference_library_items":{"device_uuid":str,"footprint_uuid":str},
     "inspect_project_library_item":{"library_uuid":str,"device_uuid":str,"footprint_uuid":str},
+    "verify_component_library_bindings":{"expected_project_uuid":str,"expected_document_uuid":str,"pcb_uuid":str,"pairs":list},
+    "capture_device_library_sources":{"expected_project_uuid":str,"expected_document_uuid":str,"pcb_uuid":str,
+                                      "artifact_directory":str,"device_uuids":list},
+    "probe_device_package_by_uuid":{"expected_project_uuid":str,"expected_document_uuid":str,"pcb_uuid":str,"device_uuid":str},
+    "search_device_library_exact_names":{"expected_project_uuid":str,"expected_document_uuid":str,"pcb_uuid":str,
+        "library_uuid":str,"queries":list},
+    "create_exact_project_device":{"expected_project_uuid":str,"pcb_uuid":str,"source_device_uuid":str,
+        "device_name":str,"symbol_uuid":str,"symbol_library_uuid":str,"symbol_lookup_library_uuid":str,
+        "symbol_type":int,"footprints":list},
+    "capture_pcb_component_snapshot":{"expected_project_uuid":str,"expected_document_uuid":str,"pcb_uuid":str,"artifact_path":str},
+    "capture_schematic_pin_snapshot":{"expected_project_uuid":str,"expected_document_uuid":str,"pcb_uuid":str,
+                                      "schematic_uuid":str,"page_uuid":str,"board_name":str,"artifact_path":str},
+    "capture_native_netlist":{"expected_project_uuid":str,"expected_document_uuid":str,"pcb_uuid":str},
+    "capture_pcb_live_model":{"expected_project_uuid":str,"expected_document_uuid":str,"pcb_uuid":str},
+    "capture_schematic_live_pins":{"expected_project_uuid":str,"expected_document_uuid":str,"pcb_uuid":str,
+                                   "board_name":str,"schematic_uuid":str,"page_uuid":str},
+    "capture_library_mapping_sources":{"expected_project_uuid":str,"expected_document_uuid":str,"pcb_uuid":str,"pairs":list},
     "inspect_source_stability":{"expected_document_uuid":str,"expected_project_uuid":str},
     "inspect_ratlines":{"pcb_uuid":str,"expected_document_uuid":str,"expected_project_uuid":str},
     "export_connectivity": {
@@ -84,6 +161,51 @@ class EdaClientError(ValueError):
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+def _read_available_pipe_bytes(pipe, limit: int) -> bytes | None:
+    """Read only bytes already available, returning None while a pipe is idle."""
+    try:
+        descriptor = pipe.fileno()
+    except (AttributeError, OSError, ValueError):
+        block = pipe.read(limit)
+        return block
+    if os.name == "nt":
+        try:
+            import ctypes
+            import msvcrt
+            from ctypes import wintypes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            peek_named_pipe = kernel32.PeekNamedPipe
+            peek_named_pipe.argtypes = [
+                wintypes.HANDLE,
+                wintypes.LPVOID,
+                wintypes.DWORD,
+                ctypes.POINTER(wintypes.DWORD),
+                ctypes.POINTER(wintypes.DWORD),
+                ctypes.POINTER(wintypes.DWORD),
+            ]
+            peek_named_pipe.restype = wintypes.BOOL
+            available = wintypes.DWORD()
+            success = peek_named_pipe(
+                msvcrt.get_osfhandle(descriptor), None, 0, None,
+                ctypes.byref(available), None,
+            )
+            if not success:
+                return b""
+            if available.value == 0:
+                return None
+            return os.read(descriptor, min(limit, available.value))
+        except (AttributeError, OSError, ValueError):
+            return b""
+    try:
+        readable, _, _ = select.select([descriptor], [], [], 0)
+        if not readable:
+            return None
+        return os.read(descriptor, limit)
+    except (OSError, ValueError):
+        return b""
 
 
 def _reject_constant(_token: str):
@@ -156,11 +278,16 @@ def _business(value: Any) -> tuple[str, str]:
         return ("error" if status == "failed" else status), ("failed" if status in {"error", "failed", "mismatch", "target_mismatch", "rejected"} else "unknown")
     if value.get("ok") is False or value.get("success") is False:
         return "error", "failed"
-    if status is not None and (not isinstance(status, str) or status not in {"ok", "available", "completed", "observed"}):
+    if status is not None and (not isinstance(status, str) or status not in
+            {"ok", "available", "completed", "observed", "fresh_board_ready", "reopen_verified", "imported_pending_validation"}):
         return "unknown", "unknown"
     if status == "observed" and value.get("ok") is True:
         return "observed", "observed"
-    if isinstance(status, str) and status in {"ok", "available", "completed"} or value.get("ok") is True or value.get("success") is True:
+    if status in {"fresh_board_ready", "reopen_verified"} and value.get("ok") is True:
+        return status, "ok"
+    if status=="imported_pending_validation" and value.get("ok") is True:
+        return status,"in_progress"
+    if isinstance(status, str) and status in {"ok", "available", "completed", "fresh_board_ready", "reopen_verified"} or value.get("ok") is True or value.get("success") is True:
         return "ok", "ok"
     return "unknown", "unknown"
 
@@ -197,8 +324,8 @@ class EdaClient:
     def __init__(self, executable: str | Path | None = None, bridge_url: str | None = None,
                  timeout: float = 10, *, action_dir: str | Path | None = None,
                  allow_drc_run: bool = False, allow_drawing: bool = False):
-        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or not 0 < timeout <= 120:
-            raise EdaClientError("timeout must be a finite number between 0 and 120 seconds.")
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or not 0 < timeout <= MAX_ACTION_TIMEOUT_SECONDS:
+            raise EdaClientError(f"timeout must be a finite number between 0 and {MAX_ACTION_TIMEOUT_SECONDS} seconds.")
         self.timeout = float(timeout)
         self.executable = str(executable) if executable is not None else (shutil.which("lceda-pro") or shutil.which("easyeda-pro"))
         if self.executable is not None and (not self.executable or any(c in self.executable for c in "\x00\r\n")):
@@ -213,8 +340,12 @@ class EdaClient:
         self._known_sessions: dict[str, str] = {}
         self._opener = build_opener(ProxyHandler({}), _NoRedirect())
 
-    def _run_cli(self, arguments: list[str], operation: str) -> dict:
+    def _run_cli(self, arguments: list[str], operation: str, *, timeout_seconds: float | None = None) -> dict:
         evidence = {"operation": operation}
+        budget = self.timeout if timeout_seconds is None else timeout_seconds
+        if (isinstance(budget, bool) or not isinstance(budget, (int, float)) or
+                not math.isfinite(budget) or not 0 < budget <= MAX_ACTION_TIMEOUT_SECONDS):
+            raise EdaClientError(f"CLI action timeout must be finite and between 0 and {MAX_ACTION_TIMEOUT_SECONDS} seconds.")
         if self.executable is None:
             return _outcome("unavailable", "cli", reason="CLI executable was not found on PATH.", evidence=evidence)
         try:
@@ -228,11 +359,17 @@ class EdaClient:
         total = [0]
         lock = threading.Lock()
         overflow = threading.Event()
+        process_done = threading.Event()
 
         def read_pipe(name, pipe):
             try:
                 while True:
-                    block = pipe.read(65536)
+                    block = _read_available_pipe_bytes(pipe, 65536)
+                    if block is None:
+                        if process_done.is_set():
+                            break
+                        process_done.wait(0.01)
+                        continue
                     if not block:
                         break
                     with lock:
@@ -255,16 +392,18 @@ class EdaClient:
         for thread in readers:
             thread.start()
         try:
-            exit_code = process.wait(timeout=self.timeout)
+            exit_code = process.wait(timeout=budget)
         except subprocess.TimeoutExpired:
             try:
                 process.kill()
                 process.wait(timeout=2)
             except (OSError, subprocess.TimeoutExpired):
                 pass
+            process_done.set()
             for thread in readers:
                 thread.join(timeout=0.2)
             return _outcome("timeout", "cli", reason="CLI exceeded the bounded execution timeout.", evidence=evidence)
+        process_done.set()
         for thread in readers:
             thread.join(timeout=0.2)
         if any(thread.is_alive() for thread in readers):
@@ -386,6 +525,9 @@ class EdaClient:
         self._known_sessions = {}
         sessions = []
         cli = self._run_cli(["session", "list"], "session.list")
+        if (cli.get("status")=="unsupported" and
+                cli.get("reason")=="CLI output streams did not close within the local limit."):
+            cli = self._run_cli(["session", "list"], "session.list_retry")
         if cli["status"] == "ok":
             if isinstance(cli["value"], list) and all(isinstance(x, dict) and isinstance(x.get("sessionId"), str) for x in cli["value"]):
                 for item in cli["value"]:
@@ -435,21 +577,163 @@ class EdaClient:
                 raise EdaClientError("Action identity arguments must be short nonempty strings.")
             if type(value) is int and (value < 0 or value > 1000000):
                 raise EdaClientError("Action offset arguments must remain in 0..1000000.")
-        if action in {"export_connectivity", "inspect_drc", "inspect_ratlines"}:
+        if action == "focus_working_copy" and set(args) not in (
+            set(), {"pcb_uuid", "expected_project_uuid"}
+        ):
+            raise EdaClientError(
+                "Working-copy focus requires either no document target or an exact PCB/project pair."
+            )
+        if action in {"export_connectivity", "inspect_drc", "inspect_ratlines", "capture_pcb_component_snapshot", "capture_schematic_pin_snapshot"}:
             if any(not args.get(key) for key in ("pcb_uuid", "expected_project_uuid", "expected_document_uuid")):
                 raise EdaClientError("This action requires explicit PCB, project and document UUIDs.")
+        if action=="inspect_component_physical_pads":
+            identities=args.get("designators")
+            if (any(not args.get(key) for key in ("expected_project_uuid","expected_document_uuid","pcb_uuid")) or
+                    args.get("expected_document_uuid")!=args.get("pcb_uuid") or not isinstance(identities,list) or
+                    not 1<=len(identities)<=16 or len(set(identities))!=len(identities) or
+                    any(not isinstance(ref,str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*",ref) for ref in identities)):
+                raise EdaClientError("Physical-pad inspection requires an exact focused PCB and 1..16 unique literal designators.")
         if action=="export_connectivity" and not args.get("artifact_path"):
             raise EdaClientError("Native netlist export requires a managed local path.")
+        if action in {"capture_pcb_component_snapshot","capture_schematic_pin_snapshot"} and not args.get("artifact_path"):
+            raise EdaClientError("EDA snapshot capture requires a managed local artifact path.")
         if action == "inspect_source_stability" and any(not args.get(k) for k in ("expected_document_uuid","expected_project_uuid")):
             raise EdaClientError("Source stability requires explicit project and document UUIDs.")
         if action in {"drawing_state", "apply_drawing_batch", "open_project_pcb", "export_manufacturing"} and any(not args.get(k) for k in ("pcb_uuid", "expected_project_uuid")):
             raise EdaClientError("Drawing requires PCB and project UUIDs.")
         if action=="open_project_schematic_page" and any(not args.get(k) for k in ACTION_ARGUMENTS[action]):
             raise EdaClientError("Opening a schematic page requires exact Board/project/document identities.")
+        if action == "open_project_by_uuid" and not args.get("expected_project_uuid"):
+            raise EdaClientError("Opening a project requires its exact project UUID.")
+        if action == "create_empty_pcb_for_schematic_only_board":
+            valid_uuid=lambda value:isinstance(value,str) and re.fullmatch(r"[0-9a-f]{8,64}",value,re.IGNORECASE)
+            if (not valid_uuid(args.get("expected_project_uuid")) or
+                    not isinstance(args.get("board_name"),str) or not args["board_name"].strip() or
+                    not valid_uuid(args.get("schematic_uuid")) or not valid_uuid(args.get("page_uuid")) or
+                    not isinstance(args.get("attempt_id"),str) or
+                    not re.fullmatch(r"[0-9a-f]{32}",args["attempt_id"],re.IGNORECASE)):
+                raise EdaClientError("Schematic-only PCB creation requires exact project, Board, SCH, page, and attempt identities.")
+        if action == "mark_rp2040_source_no_connect":
+            valid_uuid=lambda value:isinstance(value,str) and re.fullmatch(r"[0-9a-f]{8,64}",value,re.IGNORECASE)
+            if (not valid_uuid(args.get("expected_project_uuid")) or
+                    not valid_uuid(args.get("pcb_uuid")) or
+                    not valid_uuid(args.get("schematic_uuid")) or
+                    not valid_uuid(args.get("page_uuid")) or
+                    not isinstance(args.get("board_name"),str) or not args["board_name"].strip() or
+                    args.get("source_sha256")!="b72204fe19d41573968c9c9178403c5ad20262923d339846dd24dffdd6306c25" or
+                    not isinstance(args.get("attempt_id"),str) or
+                    not re.fullmatch(r"[0-9a-f]{32}",args["attempt_id"],re.IGNORECASE)):
+                raise EdaClientError("Source No-Connect action requires the exact RP2040 source digest and bounded native identities.")
+        if action=="probe_device_package_by_uuid":
+            valid_uuid=lambda value:isinstance(value,str) and re.fullmatch(r"[0-9a-f]{8,64}",value,re.IGNORECASE)
+            if (not valid_uuid(args.get("expected_project_uuid")) or
+                    not valid_uuid(args.get("expected_document_uuid")) or
+                    args.get("expected_document_uuid")!=args.get("pcb_uuid") or
+                    not valid_uuid(args.get("pcb_uuid")) or not valid_uuid(args.get("device_uuid"))):
+                raise EdaClientError("Device package probe requires exact project, focused PCB, and Device UUIDs.")
+        if action=="create_exact_project_device":
+            valid_uuid=lambda value:isinstance(value,str) and re.fullmatch(r"[0-9a-f]{8,64}",value,re.IGNORECASE)
+            footprints=args.get("footprints")
+            if (not valid_uuid(args.get("expected_project_uuid")) or not valid_uuid(args.get("pcb_uuid")) or
+                    not valid_uuid(args.get("source_device_uuid")) or not valid_uuid(args.get("symbol_uuid")) or
+                    not (valid_uuid(args.get("symbol_library_uuid")) or args.get("symbol_library_uuid")=="project") or
+                    not (valid_uuid(args.get("symbol_lookup_library_uuid")) or args.get("symbol_lookup_library_uuid")=="project") or
+                    type(args.get("symbol_type")) is not int or
+                    not isinstance(args.get("device_name"),str) or not re.fullmatch(r"G1_SOURCE_[A-Z0-9_]+",args["device_name"]) or
+                    not isinstance(footprints,list) or not 1<=len(footprints)<=16 or
+                    any(not isinstance(row,dict) or set(row)!={"uuid","library_uuid","lookup_library_uuid","is_primary"} or
+                        not valid_uuid(row.get("uuid")) or not valid_uuid(row.get("library_uuid")) or
+                        not (valid_uuid(row.get("lookup_library_uuid")) or row.get("lookup_library_uuid")=="project") or
+                        type(row.get("is_primary")) is not bool for row in footprints) or
+                    sum(row.get("is_primary") is True for row in footprints)!=1):
+                raise EdaClientError("Project Device creation requires bounded exact source association identities and one primary footprint.")
+        if action=="search_device_library_exact_names":
+            valid_uuid=lambda value:isinstance(value,str) and re.fullmatch(r"[0-9a-f]{8,64}",value,re.IGNORECASE)
+            valid_property_keys={"supplierId","partCode","partNumber","value","name","symbolName","footprintName"}
+            queries=args.get("queries")
+            if (not all(valid_uuid(args.get(key)) for key in ("expected_project_uuid","expected_document_uuid","pcb_uuid")) or
+                    not (valid_uuid(args.get("library_uuid")) or args.get("library_uuid")=="project") or
+                    args.get("expected_document_uuid")!=args.get("pcb_uuid") or
+                    not isinstance(queries,list) or not 1<=len(queries)<=24 or
+                    any(not isinstance(query,dict) or set(query)-{"device_uuid","device_name","symbol_uuid","footprint_uuids","search_properties"} or
+                        not valid_uuid(query.get("device_uuid")) or not valid_uuid(query.get("symbol_uuid")) or
+                        not isinstance(query.get("device_name"),str) or not query["device_name"] or len(query["device_name"])>256 or
+                        not isinstance(query.get("footprint_uuids"),list) or not 1<=len(query["footprint_uuids"])<=16 or
+                        any(not valid_uuid(value) for value in query["footprint_uuids"]) or
+                        ("search_properties" in query and (not isinstance(query["search_properties"],list) or
+                            not 1<=len(query["search_properties"])<=5 or any(not isinstance(item,dict) or set(item)!={"key","value"} or
+                                item.get("key") not in valid_property_keys or not isinstance(item.get("value"),str) or
+                                not item["value"] or len(item["value"])>256 for item in query["search_properties"])))
+                        for query in queries)):
+                raise EdaClientError("Exact Device library search requires bounded source identities and one library UUID.")
         if action == "create_board_from_schematic" and any(not args.get(k) for k in ("expected_project_uuid","source_board_name","source_pcb_uuid","schematic_uuid")):
             raise EdaClientError("A source Board, PCB, schematic, and project identity are required.")
-        if action == "initialize_layout_board" and any(not args.get(k) for k in ("expected_project_uuid","source_board_name","source_pcb_uuid","source_schematic_uuid","layout_board_name","layout_pcb_uuid","layout_schematic_uuid")):
+        if action=="create_board_from_schematic" and (
+                type(args.get("expected_component_count")) is not int or not 1<=args["expected_component_count"]<=1000 or
+                type(args.get("expected_schematic_component_count")) is not int or
+                not args["expected_component_count"]<=args["expected_schematic_component_count"]<=1000 or
+                type(args.get("expected_pin_count")) is not int or not 1<=args["expected_pin_count"]<=100000 or
+                not re.fullmatch(r"[0-9a-f]{64}",args.get("expected_connectivity_signature_sha256",""))):
+            raise EdaClientError("Schematic import requires separate physical Board and full SCH component counts, the exact pin count, and connectivity signature.")
+        if action=="verify_imported_board" and (any(not args.get(key) for key in (
+                "expected_project_uuid","expected_document_uuid","pcb_uuid","source_board_name","source_pcb_uuid",
+                "source_schematic_uuid","layout_board_name","layout_schematic_uuid")) or
+                args.get("expected_document_uuid")!=args.get("pcb_uuid")):
+            raise EdaClientError("Reopen verification requires exact source/layout identities and the focused layout PCB.")
+        if action=="verify_imported_board" and "expected_enabled_signal_layer_ids" in args:
+            layer_ids=args["expected_enabled_signal_layer_ids"]
+            if (not isinstance(layer_ids,list) or not 2<=len(layer_ids)<=8 or
+                    any(type(layer_id) is not int or not 0<=layer_id<=1000000 for layer_id in layer_ids) or
+                    len(set(layer_ids))!=len(layer_ids)):
+                raise EdaClientError("Expected enabled SIGNAL layer IDs must be a unique bounded integer array.")
+        if action=="verify_board_outline":
+            points=args.get("outline_points_mil")
+            if (any(not args.get(key) for key in ("expected_project_uuid","expected_document_uuid","pcb_uuid","outline_primitive_id")) or
+                    args.get("expected_document_uuid")!=args.get("pcb_uuid") or
+                    not re.fullmatch(r"[0-9a-f]{16,64}",args.get("outline_primitive_id",""),re.IGNORECASE) or
+                    not isinstance(points,list) or not 5<=len(points)<=64 or
+                    any(not isinstance(point,list) or len(point)!=2 or
+                        any(type(value) not in {int,float} or not math.isfinite(value) or abs(value)>1_000_000 for value in point)
+                        for point in points) or points[0]!=points[-1] or
+                    type(args.get("outline_width_mil")) is not float or
+                    not 0.1<=args["outline_width_mil"]<=10):
+                raise EdaClientError("Outline verification requires an exact closed source polygon and bounded native identity.")
+        if action=="capture_target_mounting_holes" and (
+                any(not args.get(key) for key in ("expected_project_uuid","expected_document_uuid","pcb_uuid",
+                    "board_name","schematic_uuid")) or args.get("expected_document_uuid")!=args.get("pcb_uuid")):
+            raise EdaClientError("Mechanical hole capture requires exact project, PCB, Board and schematic identities.")
+        if action == "initialize_layout_board" and any(not args.get(k) for k in ("expected_project_uuid","source_board_name","source_pcb_uuid","source_schematic_uuid","layout_board_name","layout_schematic_uuid")):
             raise EdaClientError("Fresh Board initialization requires exact source and target identities.")
+        if action=="initialize_layout_board":
+            fingerprint_keys=("expected_component_count","expected_pin_count","expected_connectivity_signature_sha256")
+            if any(key in args for key in fingerprint_keys) and (
+                    type(args.get("expected_component_count")) is not int or not 1<=args["expected_component_count"]<=1000 or
+                    type(args.get("expected_pin_count")) is not int or not 1<=args["expected_pin_count"]<=100000 or
+                    not re.fullmatch(r"[0-9a-f]{64}",args.get("expected_connectivity_signature_sha256",""))):
+                raise EdaClientError("Fresh Board import fingerprint requires exact bounded component/pin counts and a SHA-256 signature.")
+        if action=="verify_component_library_bindings":
+            valid_uuid=lambda value:isinstance(value,str) and re.fullmatch(r"[0-9a-f]{8,64}",value,re.IGNORECASE)
+            pairs=args.get("pairs")
+            if (not valid_uuid(args.get("expected_project_uuid")) or
+                    not valid_uuid(args.get("expected_document_uuid")) or
+                    args.get("expected_document_uuid")!=args.get("pcb_uuid") or
+                    not isinstance(pairs,list) or not 1<=len(pairs)<=128 or
+                    any(not isinstance(pair,dict) or not {"device_uuid","footprint_uuid"}.issubset(pair) or
+                        set(pair)-{"device_uuid","footprint_uuid","symbol_uuid","symbol_library_uuid","footprint_library_uuid"} or
+                        not valid_uuid(pair.get("device_uuid")) or not valid_uuid(pair.get("footprint_uuid"))
+                        or ("symbol_uuid" in pair and not valid_uuid(pair.get("symbol_uuid")))
+                        or ("symbol_library_uuid" in pair and not valid_uuid(pair.get("symbol_library_uuid")))
+                        or ("footprint_library_uuid" in pair and not valid_uuid(pair.get("footprint_library_uuid")))
+                        for pair in pairs)):
+                raise EdaClientError("Library verification requires the exact focused PCB and bounded exact Device/Footprint pairs with optional exact Symbol identities.")
+        if action=="capture_device_library_sources":
+            valid_uuid=lambda value:isinstance(value,str) and re.fullmatch(r"[0-9a-f]{8,64}",value,re.IGNORECASE)
+            identities=args.get("device_uuids");directory=args.get("artifact_directory")
+            if (not valid_uuid(args.get("expected_project_uuid")) or not valid_uuid(args.get("expected_document_uuid")) or
+                    args.get("expected_document_uuid")!=args.get("pcb_uuid") or not isinstance(identities,list) or
+                    not 1<=len(identities)<=8 or any(not valid_uuid(value) for value in identities) or
+                    not isinstance(directory,str) or not directory or len(directory)>512):
+                raise EdaClientError("Device library export requires exact project/PCB identities, an ignored local directory, and 1..8 Device UUIDs.")
         if action == "associate_reference_layout_board" and any(not args.get(k) for k in ACTION_ARGUMENTS[action]):
             raise EdaClientError("Reference layout association requires exact source and orphan document identities.")
         if action == "register_visual_layout_target" and any(not args.get(k) for k in ACTION_ARGUMENTS[action]):
@@ -512,15 +796,133 @@ class EdaClient:
                     source.stat().st_size<=0 or source.stat().st_size>100*1024*1024 or
                     any(node.is_symlink() or getattr(node,"is_junction",lambda:False)() for node in (source,source_root))):
                 raise EdaClientError("Reference import source must be a bounded ZIP below the board-challenge sources directory.")
+        if action=="import_local_epro2":
+            expected_source=(ROOT/"local"/"g0"/"source-project.epro2").resolve()
+            expected_target=(ROOT/"local"/"g0"/"native-project").resolve()
+            public_source_root=(ROOT/"local"/"board-challenges"/"sources").resolve()
+            public_target_root=(ROOT/"local"/"drawing"/"public-projects").resolve()
+            try:
+                source_input=Path(args.get("source_path",""))
+                project_input=Path(args.get("project_directory",""))
+                source=source_input.resolve()
+                project_directory=project_input.resolve()
+                public_relative=(source.relative_to(public_source_root).as_posix()
+                    if source.is_relative_to(public_source_root) else "")
+            except (OSError,RuntimeError,ValueError) as exc:
+                raise EdaClientError("The isolated local EPRO2 paths are invalid.") from exc
+            expected_sha=args.get("expected_source_sha256","")
+            g0_scope=(source==expected_source and project_directory==expected_target)
+            public_scope=(re.fullmatch(r"[A-Za-z0-9._-]+/[0-9a-f]{40}/[^/]+\.epro2",public_relative) is not None
+                and source.suffix.lower()==".epro2"
+                and project_directory==public_target_root/expected_sha)
+            path_nodes=[]
+            for candidate in (source_input.absolute(),project_input.absolute()):
+                current=candidate
+                while True:
+                    path_nodes.append(current)
+                    if current==ROOT or current==current.parent:
+                        break
+                    current=current.parent
+            linked_path=any(node.is_symlink() or getattr(node,"is_junction",lambda:False)() for node in path_nodes)
+            if (not (g0_scope or public_scope) or
+                    not re.fullmatch(r"[0-9a-f]{64}",expected_sha) or
+                    project_directory.exists() or
+                    linked_path):
+                raise EdaClientError("Local EPRO2 conversion requires the isolated G0 paths or a repository-staged public EPRO2 with its hash-named local project destination.")
+            if public_scope:
+                if (not source.is_file() or source.stat().st_size<=0 or source.stat().st_size>100*1024*1024 or
+                        hashlib.sha256(source.read_bytes()).hexdigest()!=expected_sha):
+                    raise EdaClientError("Public local EPRO2 source bytes do not match the registered expected SHA-256.")
+        if action=="import_local_kicad_zip":
+            expected_sha=RP2040_LOCAL_KICAD_ARCHIVE_SHA256
+            source=(ROOT/RP2040_LOCAL_KICAD_ARCHIVE_RELATIVE).resolve()
+            try:
+                supplied_source=Path(args.get("source_path",""))
+                supplied_target=Path(args.get("project_directory",""))
+                target=supplied_target.resolve()
+                expected_target=(ROOT/"local"/"board-challenges"/"native-projects"/expected_sha).resolve()
+            except (OSError,RuntimeError,ValueError) as exc:
+                raise EdaClientError("The registered local KiCad import paths are invalid.") from exc
+            path_nodes=[]
+            for candidate in (supplied_source.absolute(),supplied_target.absolute()):
+                current=candidate
+                while True:
+                    path_nodes.append(current)
+                    if current==ROOT or current==current.parent:
+                        break
+                    current=current.parent
+            if (target!=expected_target or supplied_source.resolve()!=source or
+                    args.get("expected_source_sha256")!=expected_sha or
+                    target.exists() or any(node.is_symlink() or getattr(node,"is_junction",lambda:False)()
+                                           for node in path_nodes)):
+                raise EdaClientError("Local KiCad import requires the registered RP2040 archive, exact source hash, and unused hash-named EPRJ3 destination.")
+            if (not source.is_file() or source.stat().st_size<=0 or source.stat().st_size>100*1024*1024 or
+                    hashlib.sha256(source.read_bytes()).hexdigest()!=expected_sha):
+                raise EdaClientError("Registered RP2040 KiCad archive is absent or does not match its fixed SHA-256.")
+        if action=="import_cloud_epro2":
+            expected_source=(ROOT/"local"/"g0"/"source-project.epro2").resolve()
+            try:source=Path(args.get("source_path","")).resolve()
+            except (OSError,RuntimeError,ValueError) as exc:raise EdaClientError("The isolated G0 EPRO2 source path is invalid.") from exc
+            if (source!=expected_source or
+                    not re.fullmatch(r"[0-9a-f]{64}",args.get("expected_source_sha256","")) or
+                    not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,47}",args.get("project_slug","")) or
+                    not isinstance(args.get("project_friendly_name"),str) or
+                    not 4<=len(args["project_friendly_name"])<=80 or source.suffix.lower()!=".epro2" or
+                    any(node.is_symlink() or getattr(node,"is_junction",lambda:False)() for node in (source,source.parent))):
+                raise EdaClientError("Cloud EPRO2 import requires the exact isolated source, its SHA-256, and a bounded new project name.")
         if action == "apply_drawing_batch":
             if not re.fullmatch(r"[0-9a-f]{64}", args.get("expected_source_sha256", "")) or not re.fullmatch(r"[0-9a-f]{32}", args.get("plan_id", "")):
                 raise EdaClientError("Drawing requires a plan ID and baseline SHA-256.")
-            if not isinstance(args.get("operations"), list) or not 1 <= len(args["operations"]) <= 20:
-                raise EdaClientError("Drawing batch must contain 1..20 operations.")
+            profile = args.get("operation_profile")
+            if profile not in {None, "placement_candidate"}:
+                raise EdaClientError("Drawing operation profile is not supported.")
+            maximum_operations = 64 if profile == "placement_candidate" else 20
+            operations = args.get("operations")
+            if not isinstance(operations, list) or not 1 <= len(operations) <= maximum_operations:
+                raise EdaClientError(f"Drawing batch must contain 1..{maximum_operations} operations.")
+            if profile == "placement_candidate" and any(
+                    not isinstance(operation, dict) or operation.get("kind") != "place_on_layer"
+                    for operation in operations):
+                raise EdaClientError("Placement-candidate groups may contain only place_on_layer operations.")
+            if profile == "placement_candidate":
+                component_ids = args.get("expected_component_ids")
+                operation_ids = [operation.get("component_id") for operation in operations]
+                if (not isinstance(component_ids, list) or not component_ids
+                        or any(not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value)
+                               for value in component_ids)
+                        or len(set(component_ids)) != len(component_ids)
+                        or set(operation_ids) != set(component_ids)
+                        or len(operation_ids) != len(component_ids)):
+                    raise EdaClientError("Placement candidate must cover the exact unique component ID inventory.")
+        if action == "rebuild_copper_regions" and (
+                not re.fullmatch(r"[0-9a-f]{64}", args.get("expected_source_sha256", "")) or
+                not re.fullmatch(r"[0-9a-f]{32}", args.get("attempt_id", ""))):
+            raise EdaClientError("Copper rebuild requires a plan-local attempt ID and baseline SHA-256.")
+        if action == "rebuild_one_copper_pour" and (
+                not re.fullmatch(r"[0-9a-f]{64}",args.get("expected_source_sha256","")) or
+                not re.fullmatch(r"[0-9a-f]{64}",args.get("expected_non_pour_sha256","")) or
+                not re.fullmatch(r"[0-9a-f]{32}",args.get("attempt_id","")) or
+                type(args.get("expected_layer")) is not int or not args.get("pour_id") or not args.get("expected_net")):
+            raise EdaClientError("Per-pour rebuild requires exact pour identity, source hashes, copper layer, net and attempt ID.")
         if action == "create_board_from_schematic" and not re.fullmatch(r"[0-9a-f]{16,64}",args.get("source_pcb_uuid","")):
             raise EdaClientError("Fresh Board creation requires an exact native source PCB UUID.")
         if action=="inspect_project_by_slug" and not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,47}",args.get("project_slug","")):
             raise EdaClientError("Exact project lookup requires a bounded lowercase project slug.")
+        if action in {"capture_native_netlist","capture_pcb_live_model","capture_schematic_live_pins"}:
+            identities=(args.get("expected_project_uuid"),args.get("expected_document_uuid"),args.get("pcb_uuid"))
+            if (any(not isinstance(value,str) or not re.fullmatch(r"[0-9a-f]{8,64}",value,re.IGNORECASE) for value in identities) or
+                    (action=="capture_pcb_live_model" and args["expected_document_uuid"]!=args["pcb_uuid"]) or
+                    (action=="capture_schematic_live_pins" and args["expected_document_uuid"]!=args.get("page_uuid"))):
+                raise EdaClientError("Read-only G0 capture requires exact project, focused PCB and associated PCB UUIDs.")
+        if action=="capture_library_mapping_sources":
+            pairs=args.get("pairs")
+            if (not isinstance(pairs,list) or not 1<=len(pairs)<=16 or
+                    any(not isinstance(pair,dict) or set(pair)-{"device_uuid","footprint_uuid","symbol_uuid","symbol_library_uuid","footprint_library_uuid"} or
+                        any(not isinstance(pair.get(key),str) or not re.fullmatch(r"[0-9a-f]{8,64}",pair[key],re.IGNORECASE)
+                            for key in ("device_uuid","footprint_uuid")) or
+                        any(key in pair and (not isinstance(pair[key],str) or not re.fullmatch(r"[0-9a-f]{8,64}",pair[key],re.IGNORECASE))
+                            for key in ("symbol_uuid","symbol_library_uuid","footprint_library_uuid")) for pair in pairs)):
+                raise EdaClientError("Library mapping capture requires 1..16 exact UUID pairs with only fixed fields.")
         if "limit" in args and not 1 <= args["limit"] <= 8:
             raise EdaClientError("Connectivity limit must be in 1..8.")
         args = dict(args)
@@ -548,7 +950,7 @@ class EdaClient:
             raise EdaClientError("Fixed action script could not be read as UTF-8.") from exc
         if not code.strip():
             raise EdaClientError("Fixed action script is empty.")
-        if action in {"drawing_state", "apply_drawing_batch", "export_drawing_copy", "export_manufacturing", "start_auto_route", "auto_route_status", "cancel_auto_route"}:
+        if action in {"drawing_state", "apply_drawing_batch", "export_drawing_copy", "export_manufacturing", "start_auto_route", "auto_route_status", "cancel_auto_route", "auto_layout_board", "start_native_auto_layout", "native_auto_layout_status", "start_auto_layout_job", "auto_layout_job_status", "set_test_board_copper_layers", "copy_test_board_outline"}:
             common = self.action_dir / "drawing_common.js"
             if common.is_symlink() or getattr(common, "is_junction", lambda: False)() or common.resolve().parent != directory:
                 raise EdaClientError("Linked drawing helper is not allowed.")
@@ -556,12 +958,26 @@ class EdaClient:
                 raise EdaClientError("Fixed drawing helper unavailable.")
             raw = common.read_bytes() + b"\n" + raw
             code = raw.decode("utf-8-sig")
+        if action in {"create_board_from_schematic","verify_imported_board"}:
+            helper=self.action_dir/"schematic_import_validation.js"
+            if helper.is_symlink() or getattr(helper,"is_junction",lambda:False)() or helper.resolve().parent!=directory:
+                raise EdaClientError("Linked schematic-import validation helper is not allowed.")
+            if not helper.is_file() or helper.stat().st_size>MAX_SCRIPT_BYTES:
+                raise EdaClientError("Fixed schematic-import validation helper is unavailable or too large.")
+            helper_raw=helper.read_bytes()
+            raw=helper_raw+b"\n"+raw
+            code=raw.decode("utf-8-sig")
         return code, args, hashlib.sha256(raw).hexdigest()
 
-    def invoke_script(self, action: str, session_id: str, args: dict | None = None, *, backend: str | None = None) -> dict:
+    def invoke_script(self, action: str, session_id: str, args: dict | None = None, *,
+                      backend: str | None = None, timeout_seconds: float | None = None) -> dict:
         """Invoke one reviewed file; callers cannot provide or interpolate JS code."""
         if not isinstance(session_id, str) or not session_id or len(session_id) > 256 or any(ord(c) < 32 for c in session_id):
             raise EdaClientError("An explicit valid session/window identity is required.")
+        budget = self.timeout if timeout_seconds is None else timeout_seconds
+        if (isinstance(budget, bool) or not isinstance(budget, (int, float)) or
+                not math.isfinite(budget) or not 0 < budget <= MAX_ACTION_TIMEOUT_SECONDS):
+            raise EdaClientError(f"Action timeout must be finite and between 0 and {MAX_ACTION_TIMEOUT_SECONDS} seconds.")
         code, normalized_args, digest = self._action_script(action, args)
         selected = backend or self._known_sessions.get(session_id) or ("cli" if self.executable else "bridge")
         if selected not in {"cli", "bridge"}:
@@ -569,11 +985,31 @@ class EdaClient:
         if action in DRAWING_ACTIONS and selected != "cli":
             raise EdaClientError("Managed drawing currently supports local native CLI sessions only.")
         if selected == "cli":
-            result = self._run_cli([
-                "invoke", "--session", session_id, "--ext-uuid", "eda", "--code", code,
-                "--args", json.dumps(normalized_args, ensure_ascii=False, allow_nan=False, separators=(",", ":")),
-                "--timeout", str(max(1, int(self.timeout * 1000))),
-            ], action)
+            arguments=["invoke","--session",session_id,"--ext-uuid","eda"]
+            code_file_path=None
+            if len(code.encode("utf-8"))>CLI_CODE_ARGUMENT_LIMIT:
+                file_descriptor,temporary_name=tempfile.mkstemp(prefix="pcb-eda-fixed-",suffix=".js")
+                code_file_path=Path(temporary_name)
+                try:
+                    with os.fdopen(file_descriptor,"wb") as stream:
+                        stream.write(code.encode("utf-8"))
+                    arguments.extend(["--code-file",str(code_file_path)])
+                except OSError:
+                    try:code_file_path.unlink()
+                    except OSError:pass
+                    return _outcome("unavailable","cli",reason="The fixed action source could not be staged for the CLI.",
+                                    evidence={"operation":action})
+            else:
+                arguments.extend(["--code",code])
+            arguments.extend(["--args",json.dumps(normalized_args,ensure_ascii=False,allow_nan=False,separators=(",", ":")),
+                              "--timeout",str(max(1,int(budget*1000)))])
+            try:
+                result=self._run_cli(arguments,action,timeout_seconds=budget)
+            finally:
+                if code_file_path is not None:
+                    try:code_file_path.unlink()
+                    except OSError:pass
+            result.setdefault("evidence",{})["code_file_used"]=code_file_path is not None
             if result["status"] == "ok":
                 status, business = _business(result["value"])
                 result["status"], result["business_status"] = status, business
@@ -589,7 +1025,7 @@ class EdaClient:
             # caller code. ASCII encoding also escapes U+2028/U+2029 separators.
             args_literal = json.dumps(normalized_args, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
             wrapped = "return await (async () => { const __CLI__ = {args:" + args_literal + "};\n" + code + "\n})();"
-            result = self._http_json(origin, "/execute", payload={"windowId": session_id, "code": wrapped})
+            result = self._http_json(origin, "/execute", payload={"windowId": session_id, "code": wrapped}, timeout=budget)
             envelope = result.get("value")
             if result["status"] == "ok":
                 if not isinstance(envelope, dict) or not isinstance(envelope.get("success"), bool):

@@ -7,9 +7,11 @@ tools. Uses newline JSON-RPC over stdio and Python's standard library only.
 from __future__ import annotations
 
 import hashlib
+import base64
 import importlib.util
 import io
 import json
+import math
 import os
 import re
 import uuid
@@ -22,7 +24,7 @@ from collections import Counter
 ROOT = Path(__file__).resolve().parents[1]
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 SERVER_NAME = "pcb-knowledge"
-SERVER_VERSION = "0.4.0"
+SERVER_VERSION = "0.4.1"
 MAX_REQUEST_BYTES = 1024 * 1024
 MAX_QUERY_CHARS = 240
 MAX_SEARCH_RESULTS = 12
@@ -35,6 +37,33 @@ MAX_CASE_RESULTS = 12
 MAX_BOARD_SELECTOR_CHARS = 128
 MAX_BOARD_COMPONENTS = 12
 BOARD_PAD_PAGE_SIZE = 100
+MAX_PLACEMENT_TOTAL_ITERATIONS = 6400
+MAX_PLACEMENT_COMPONENTS = 128
+MAX_PLACEMENT_GEOMETRIES = 128
+MAX_PLACEMENT_PADS = 512
+MAX_PLACEMENT_NETS = 512
+MAX_PLACEMENT_ENDPOINTS = 4096
+MAX_PLACEMENT_RELATIONS = 512
+MAX_PLACEMENT_KEEPOUTS = 128
+MAX_PLACEMENT_EDGE_ANCHORS = 128
+MAX_PLACEMENT_DIFFERENTIAL_PAIRS = 128
+MAX_PLACEMENT_POLYGON_VERTICES = 8192
+MAX_PLACEMENT_PAD_GROUP_ENDPOINTS = 512
+MAX_PLACEMENT_PAD_GROUP_SIDE_SIZE = 256
+# The MCP pipeline generates candidates, then experiment recording replays the optimizer origin.
+# All pass-scoped limits below are multiplied by this fixed count at the entry point.
+OPTIMIZER_PIPELINE_PASS_COUNT = 2
+MAX_PLACEMENT_PAD_GROUP_PAIR_WORK = 32768
+MAX_PLACEMENT_ITERATION_WORK_PER_OPTIMIZER_PASS = 3_700_000
+MAX_PLACEMENT_GEOMETRY_WORK_PER_VERIFICATION_PASS = 1_000_000
+MAX_PLACEMENT_INITIAL_GRID_WORK_PER_OPTIMIZER_PASS = 110_000_000_000
+MAX_PLACEMENT_INITIAL_POSES_PER_COMPONENT = 250_000
+MAX_PLACEMENT_INITIAL_WORK_PER_CANDIDATE = 13_750_000_000
+MAX_PLACEMENT_INITIAL_WORK_PER_COMPONENT = 4_000_000_000
+MAX_PLACEMENT_ITERATION_GEOMETRY_WORK_PER_OPTIMIZER_PASS = 17_000_000_000
+MAX_PLACEMENT_GEOMETRY_WORK_PER_PROPOSAL = 10_000_000
+MAX_PLACEMENT_BBOX_CELLS_PER_SCORE = 1_500_000
+MAX_PLACEMENT_BBOX_CELL_SCORE_WORK = 150_000_000
 
 _TOOL_DEFS = (
     {
@@ -168,12 +197,50 @@ _LIVE_TOOL_DEFS = (
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "pcb_eda_inspect", "description": "Run fixed read-only environment and project-tree observations in one explicit EDA session. Optional expected UUIDs reject focus drift. No document switching or project writes.",
      "inputSchema": {"type": "object", "properties": dict(_LIVE_TARGET), "required": ["session_id"], "additionalProperties": False}},
+    {"name":"pcb_eda_import_diagnostics","description":"Search only the fixed, redacted import-error terms against the active EDA log after verifying the exact expected project. Accepts no caller-provided terms. Read-only and limited to the last 25 matches; no match does not prove the importer emitted no diagnostic.",
+     "inputSchema":{"type":"object","properties":{"session_id":dict(_IDENTITY),"expected_project_uuid":dict(_IDENTITY)},
+        "required":["session_id","expected_project_uuid"],"additionalProperties":False}},
     {"name": "pcb_eda_open_pcb", "description": "Open one exact PCB tab already associated with the explicitly selected project in the chosen EDA session. Verifies Project, Board and PCB UUID before opening and checks document readiness afterward. This changes the active tab only and makes no design edits.",
      "inputSchema": {"type": "object", "properties": {**_LIVE_TARGET,"pcb_uuid":dict(_IDENTITY)},
          "required":["session_id","expected_project_uuid","pcb_uuid"],"additionalProperties":False}},
     {"name":"pcb_eda_open_schematic_page","description":"Open one exact Board-associated schematic page after verifying project, Board name, PCB UUID, schematic UUID and page UUID. Changes editor focus only and performs no schematic edits.",
      "inputSchema":{"type":"object","properties":{"session_id":dict(_IDENTITY),"expected_project_uuid":dict(_IDENTITY),"board_name":dict(_IDENTITY),"pcb_uuid":dict(_IDENTITY),"schematic_uuid":dict(_IDENTITY),"page_uuid":dict(_IDENTITY)},"required":["session_id","expected_project_uuid","board_name","pcb_uuid","schematic_uuid","page_uuid"],"additionalProperties":False}},
-    {"name": "pcb_eda_connectivity", "description": "Read the focused PCB or its Board-linked schematic page with explicit project/document/PCB identities. Return paged physical pad/net declarations; save the bounded native netlist under ignored local/eda-snapshots/ and return its hash. No connectivity equivalence, geometry check, or design edits.",
+    {"name":"pcb_eda_inspect_copper","description":"Read native copper-pour outlines, per-pour rebuild/fill-readback capability, enabled plane layers and current fill counts on the exact focused PCB. No writes or copper rebuild are performed.",
+     "inputSchema":{"type":"object","properties":{**_LIVE_TARGET,"pcb_uuid":dict(_IDENTITY),
+         "pour_id":{"type":"string","minLength":1,"maxLength":128,"description":"Optional exact pour primitive ID for one-per-pour rebuild verification."}},
+         "required":["session_id","expected_project_uuid","expected_document_uuid","pcb_uuid"],"additionalProperties":False}},
+    {"name":"pcb_eda_component_physical_pads","description":"Read exact physical-pad primitive identities, pad-number duplicates, networks, holes, metallization and special-pad attributes for 1..16 literal designators on the exact focused PCB. Source/project/focus hashes must remain stable. No design writes and no inferred pin-to-pad mapping.",
+     "inputSchema":{"type":"object","properties":{**_LIVE_TARGET,"pcb_uuid":dict(_IDENTITY),
+        "designators":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":True,
+          "items":{"type":"string","pattern":"^[A-Za-z][A-Za-z0-9_]*$","maxLength":32}}},
+        "required":["session_id","expected_project_uuid","expected_document_uuid","pcb_uuid","designators"],
+        "additionalProperties":False}},
+    {"name":"pcb_eda_capture_target_mounting_holes","description":"Read the current native coordinates and source-record drill geometry of the four RP2040 mounting-hole NPTH pads from one exact layout PCB. Reports current target positions without asserting source-board position match or mechanical approval. Binds each pad to its native PAD record, verifies getter units against source bytes, checks project/PCB/Board/SCH identities and stable source, and saves a hash-verified receipt under ignored local/eda-runtime. No design writes or other component positions are read.",
+     "inputSchema":{"type":"object","properties":{"session_id":dict(_IDENTITY),"expected_project_uuid":dict(_IDENTITY),
+        "expected_document_uuid":dict(_IDENTITY),"pcb_uuid":dict(_IDENTITY),"board_name":{"type":"string","minLength":1,"maxLength":128},
+        "schematic_uuid":dict(_IDENTITY)},
+        "required":["session_id","expected_project_uuid","expected_document_uuid","pcb_uuid","board_name","schematic_uuid"],
+        "additionalProperties":False}},
+    {"name":"pcb_eda_capture_g0","description":"Capture and compare the exact schematic native netlist and page pins against the linked PCB native netlist and every live physical pad in one read-only run. Persists hash-checked snapshots under ignored local/g0/runs. Duplicate-number physical pads and explicit NC flags are retained. Does not certify Device-library Pin→Footprint-Pad mapping, copper continuity, DRC, manufacturing, or function.",
+     "inputSchema":{"type":"object","properties":{**_LIVE_TARGET,"pcb_uuid":dict(_IDENTITY),"board_name":{"type":"string","minLength":1,"maxLength":128},
+        "schematic_uuid":dict(_IDENTITY),"page_uuid":dict(_IDENTITY)},
+        "required":["session_id","expected_project_uuid","expected_document_uuid","pcb_uuid","board_name","schematic_uuid","page_uuid"],
+        "additionalProperties":False}},
+    {"name":"pcb_eda_probe_device_package","description":"Read-only exact-UUID probe of a native JLCEDA Device package through documented library IDs. Persists hash-verified bytes only under ignored local/eda-snapshots and returns compact metadata. Creates or modifies no library/design objects and does not prove Pin-to-Pad mapping.",
+     "inputSchema":{"type":"object","properties":{**_LIVE_TARGET,"pcb_uuid":dict(_IDENTITY),"device_uuid":dict(_IDENTITY)},
+         "required":["session_id","expected_project_uuid","expected_document_uuid","pcb_uuid","device_uuid"],"additionalProperties":False}},
+    {"name":"pcb_eda_search_device_library_exact_names","description":"Read-only bounded search of one exact EDA library for Device names from an exact imported schematic inventory; returns exact-name result UUIDs and their Symbol/Footprint association identities. Search is fuzzy, results are filtered by exact returned name, and no library or design objects are modified.",
+     "inputSchema":{"type":"object","properties":{**_LIVE_TARGET,"pcb_uuid":dict(_IDENTITY),"library_uuid":dict(_IDENTITY),
+         "queries":{"type":"array","minItems":1,"maxItems":24,"items":{"type":"object","properties":{
+             "device_uuid":dict(_IDENTITY),"device_name":{"type":"string","minLength":1,"maxLength":256},
+             "symbol_uuid":dict(_IDENTITY),"footprint_uuids":{"type":"array","minItems":1,"maxItems":16,"items":dict(_IDENTITY)},
+             "search_properties":{"type":"array","minItems":1,"maxItems":5,"items":{"type":"object","properties":{
+                 "key":{"type":"string","enum":["supplierId","partCode","partNumber","value","name","symbolName","footprintName"]},
+                 "value":{"type":"string","minLength":1,"maxLength":256}},
+                 "required":["key","value"],"additionalProperties":False}}},
+             "required":["device_uuid","device_name","symbol_uuid","footprint_uuids"],"additionalProperties":False}}},
+         "required":["session_id","expected_project_uuid","expected_document_uuid","pcb_uuid","library_uuid","queries"],"additionalProperties":False}},
+    {"name": "pcb_eda_connectivity", "description": "Read the focused PCB or its Board-linked schematic page with explicit project/document/PCB identities. Save the bounded native JLCEDA netlist under ignored local/eda-snapshots/ and return its kind, content hash and identity-bound capture receipt hash. PCB pages also return paged physical pad/net declarations. Use the receipt with pcb_ir_compare_schematic_netlist for a separate archive Board comparison. No geometry check or design edits.",
      "inputSchema": {"type": "object", "properties": {
          **_LIVE_TARGET, "pcb_uuid": dict(_IDENTITY),
          "component_offset": {"type": "integer", "minimum": 0, "maximum": 1000000, "default": 0},
@@ -188,11 +255,112 @@ _LIVE_TOOL_DEFS = (
          "required": ["session_id", "expected_project_uuid", "expected_document_uuid", "pcb_uuid"], "additionalProperties": False}},
 )
 
+_IR_TOOL_DEFS = (
+    {"name": "pcb_ir_inspect",
+     "description": "Build a read-only EDA-independent PCB-IR from one local .epro2 archive. Reports provenance, native-record preservation, Board/SCH associations, typed object counts and schematic-to-pad connectivity status. Unmapped native semantics remain explicit.",
+     "inputSchema": {"type": "object", "properties": {
+         "path": {"type": "string", "minLength": 1, "maxLength": 512},
+         "board_uuid": {"type": "string", "minLength": 1, "maxLength": MAX_BOARD_SELECTOR_CHARS}},
+         "required": ["path"], "additionalProperties": False}},
+    {"name": "pcb_ir_compare_native_netlist",
+     "description": "Compare one selected .epro2 Board's complete physical PAD_NET multiset with a content-addressed JLCEDA native JSON netlist already saved under local/eda-snapshots. This checks PCB pad/net extraction against the native PCB snapshot and does not certify schematic topology, copper connectivity, DRC or electrical behavior.",
+     "inputSchema": {"type": "object", "properties": {
+         "path": {"type": "string", "minLength": 1, "maxLength": 512},
+         "board_uuid": {"type": "string", "minLength": 1, "maxLength": MAX_BOARD_SELECTOR_CHARS},
+         "native_netlist_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+         "include_mismatch_samples": {"type": "boolean", "default": False},
+         "sample_limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 10}},
+         "required": ["path", "board_uuid", "native_netlist_sha256"], "additionalProperties": False}},
+    {"name": "pcb_ir_compare_schematic_netlist",
+     "description": "Compare a content-addressed native JLCEDA schematic netlist with the associated archive Board physical PAD_NET multiset. Requires the capture receipt so project, Board, schematic-page and netlist identities are checked before comparison. This is declaration-level electrical association evidence, not copper connectivity or DRC.",
+     "inputSchema": {"type": "object", "properties": {
+         "path": {"type": "string", "minLength": 1, "maxLength": 512},
+         "board_uuid": {"type": "string", "minLength": 1, "maxLength": MAX_BOARD_SELECTOR_CHARS},
+         "native_netlist_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+         "capture_receipt_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+         "include_mismatch_samples": {"type": "boolean", "default": False},
+         "sample_limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 10}},
+        "required": ["path", "board_uuid", "native_netlist_sha256", "capture_receipt_sha256"],
+        "additionalProperties": False}},
+    {"name": "pcb_rules_validate",
+     "description": "Evaluate a sourced rule pack against caller-supplied typed facts. Supports hard constraints, conditionally applicable constraints, objectives and unknown applicability. Missing facts return unknown and no arbitrary expressions are executed.",
+     "inputSchema": {"type": "object", "properties": {
+         "rule_pack": {"type": "object"}, "facts": {"type": "object"}},
+         "required": ["rule_pack", "facts"], "additionalProperties": False}},
+)
+
+_PLACEMENT_TOOL_DEFS = (
+    {
+        "name": "pcb_placement_run",
+        "description": (
+            "Run the plugin-owned deterministic placement optimizer, independent geometry verifier, and immutable "
+            "experiment recorder for one normalized problem JSON under local/board-challenges/analysis/. "
+            "Requires the input SHA-256, caps runs at 6400 optimizer iterations with additional model-size/work limits, "
+            "and does not authenticate evidence "
+            "claims inside that input. Accepts no candidate poses or EDA identities, and returns only a pose-free "
+            "summary with artifact hashes. Writes local evidence and does not invoke or modify JLCEDA."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "input_path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512,
+                    "description": "Repository-relative normalized problem JSON directly under local/board-challenges/analysis/.",
+                },
+                "input_sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                },
+                "experiment_id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._-]{0,79}$",
+                },
+                "hypothesis": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000,
+                },
+            },
+            "required": ["input_path", "input_sha256", "experiment_id", "hypothesis"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "pcb_placement_candidate_preflight",
+        "description": (
+            "Read one immutable placement experiment by exact experiment and candidate IDs, recheck all artifact hashes, "
+            "recompute independent modeled geometry/quality and summarize hard gates. Accepts no coordinates or target "
+            "receipt objects, performs no EDA calls, and returns no pose data. Even when modeled gates pass, source "
+            "evidence authentication and native target/crosswalk/coordinate-frame verification remain separate."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "experiment_id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._-]{0,79}$",
+                },
+                "candidate_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{20}$",
+                },
+            },
+            "required": ["experiment_id", "candidate_id"],
+            "additionalProperties": False,
+        },
+    },
+)
+
 _NUMBER = {"type":"number", "minimum":-1000000, "maximum":1000000}
 _OP_SCHEMAS = []
 for _kind, _props in (
     ("move", {"component_id":dict(_IDENTITY),"x":_NUMBER,"y":_NUMBER}),
     ("place", {"component_id":dict(_IDENTITY),"x":_NUMBER,"y":_NUMBER,"rotation":{"type":"number","minimum":0,"maximum":359.999}}),
+    ("place_on_layer", {"component_id":dict(_IDENTITY),"x":_NUMBER,"y":_NUMBER,
+                         "rotation":{"type":"number","minimum":0,"maximum":359.999},
+                         "layer":{"type":"integer","enum":[1,2]}}),
     ("line", {"net":dict(_IDENTITY),"layer":{"type":"integer"},"x1":_NUMBER,"y1":_NUMBER,"x2":_NUMBER,"y2":_NUMBER,"width":_NUMBER}),
     ("via", {"net":dict(_IDENTITY),"x":_NUMBER,"y":_NUMBER,"hole":_NUMBER,"diameter":_NUMBER}),
     ("outline", {"points":{"type":"array","minItems":5,"maxItems":64,"items":{"type":"array","minItems":2,"maxItems":2,"items":_NUMBER}},"width":{"type":"number","minimum":0.1,"maximum":10}}),
@@ -210,24 +378,69 @@ _CONSTRAINTS = {"type":"object","properties":{
     "min_trace_width":_NUMBER,"min_hole":_NUMBER,"min_annular_ring":_NUMBER},
     "required":["units","source","region","min_trace_width","min_hole","min_annular_ring"],"additionalProperties":False}
 _DRAWING_TOOL_DEFS = (
+    {"name":"pcb_eda_create_project_device_from_source","description":"One-attempt isolated-project test of the documented Pro Device-creation API. Copies exact caller-bound Symbol/Footprint UUID associations into the registered imported challenge project's project library and immediately reads them back. This invokes a Pro BETA API and does not prove Pin-to-Pad mapping, imported-board parity, or production readiness. The original source Board/SCH is not edited.",
+     "inputSchema":{"type":"object","properties":{"copy_id":dict(_IDENTITY),"pcb_uuid":dict(_IDENTITY),
+         "source_device_uuid":dict(_IDENTITY),"source_symbol_uuid":dict(_IDENTITY),"source_symbol_library_uuid":dict(_IDENTITY),
+         "source_symbol_type":{"type":"integer","minimum":0,"maximum":16},"device_name":{"type":"string","pattern":"^G1_SOURCE_[A-Z0-9_]{4,64}$"},
+         "source_footprints":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"object","properties":{
+             "footprint_uuid":dict(_IDENTITY),"footprint_library_uuid":dict(_IDENTITY)},
+             "required":["footprint_uuid","footprint_library_uuid"],"additionalProperties":False}}},
+         "required":["copy_id","pcb_uuid","source_device_uuid","source_symbol_uuid","source_symbol_library_uuid",
+             "source_symbol_type","device_name","source_footprints"],"additionalProperties":False}},
     {"name":"pcb_eda_copy","description":"Copy a saved native .eprj2 file or complete .eprj3 project directory inside this repository into ignored local/drawing and open ONLY the copy in a new hidden CLI session. epro2 import archives require conversion in EDA first; no cloud upload or original edits.",
      "inputSchema":{"type":"object","properties":{"path":{"type":"string","minLength":1,"maxLength":512}},"required":["path"],"additionalProperties":False}},
+    {"name":"pcb_eda_recover_schematic_only_copy_identity","description":"Recover local registration for one already-open native EPRJ3 copy whose identity record is missing. Performs one read-only project-tree inspection and accepts only a live, exact-path copy containing one Board, one schematic page, and no PCB. Does not reopen or write to EDA.",
+     "inputSchema":{"type":"object","properties":{"copy_id":dict(_IDENTITY)},"required":["copy_id"],"additionalProperties":False}},
+    {"name":"pcb_eda_create_empty_pcb_for_schematic_only_board","description":"In one exact registered schematic-only EPRJ3 working copy, create and save one empty PCB attached to its exact existing Board/SCH page. Requires no existing PCB document and verifies the exact Board association plus zero components, nets, tracks, vias and outline. A write or save failure is non-retryable; subsequent schematic import and source-to-PCB verification remain separate actions.",
+     "inputSchema":{"type":"object","properties":{"copy_id":dict(_IDENTITY),"board_name":dict(_IDENTITY),
+         "schematic_uuid":dict(_IDENTITY),"page_uuid":dict(_IDENTITY)},
+         "required":["copy_id","board_name","schematic_uuid","page_uuid"],"additionalProperties":False}},
+    {"name":"pcb_eda_apply_rp2040_source_no_connect","description":"Once, on the exact registered schematic-derived target from a saved import attempt, apply the sole explicit source No-Connect marker RP2040 J1 pin 4 from the hash-pinned MIT KiCad schematic. Rechecks the target Board/SCH/page identities, source hash, native J1/4 unconnected state, preserves the 37-component/202-pin connectivity signature, saves and verifies the exact pin state. One attempt per imported target. Does not edit PCB geometry or retry schematic import.",
+     "inputSchema":{"type":"object","properties":{"copy_id":dict(_IDENTITY),"creation_id":dict(_IDENTITY)},
+         "required":["copy_id","creation_id"],"additionalProperties":False}},
+    {"name":"pcb_eda_resume_rp2040_schematic_import_validation","description":"Resume G0 checks after one already completed, saved 34-component RP2040 schematic import plus its exact source-verified J1 pin 4 No-Connect receipt. Runs full same-session SCH/native-PCB/physical-pad and Device/Footprint checks, then independently reopens and verifies the native project. Never calls importChanges.",
+     "inputSchema":{"type":"object","properties":{"copy_id":dict(_IDENTITY),"creation_id":dict(_IDENTITY)},
+         "required":["copy_id","creation_id"],"additionalProperties":False}},
+    {"name":"pcb_eda_import_local_epro2","description":"Import the hash-pinned isolated local/g0/source-project.epro2 through the JLCEDA Pro native project-file API into local/g0/native-project as EPRJ3. Requires a blank half-offline/offline desktop session, rejects online mode before reading the archive, never uploads to an account, and persists one-attempt evidence. A confirmed local project can then be copied with pcb_eda_copy for schematic-derived Board validation.",
+     "inputSchema":{"type":"object","properties":{"session_id":dict(_IDENTITY)},"required":["session_id"],"additionalProperties":False}},
+    {"name":"pcb_eda_import_public_project_local","description":"Import one license-registered public .epro2 archive from local/board-challenges/sources into a hash-named isolated EPRJ3 project under local/drawing/public-projects. Requires a blank offline/half-offline Pro session, uploads nothing to an account, validates archive SHA/CRC and project identities, and records single-attempt evidence. The source's license and native design claims still require separate validation.",
+     "inputSchema":{"type":"object","properties":{"session_id":dict(_IDENTITY),"source_id":{"type":"string","pattern":"^case-[a-z0-9-]{3,100}$"}},"required":["session_id","source_id"],"additionalProperties":False}},
+    {"name":"pcb_eda_import_rp2040_local_kicad","description":"Import only the source-registered, MIT-licensed, hash-pinned RP2040 Pro-compatible KiCad ZIP into a new offline/half-offline local EPRJ3 project under local/board-challenges/native-projects/<SHA256>. Rejects online mode before EDA archive reads, never creates a cloud project, and records non-retryable unknown/partial outcomes. A successfully imported project can be copied with pcb_eda_copy before any layout work.",
+     "inputSchema":{"type":"object","properties":{"session_id":dict(_IDENTITY)},"required":["session_id"],"additionalProperties":False}},
+    {"name":"pcb_eda_import_cloud_epro2","description":"Import the hash-pinned isolated local/g0/source-project.epro2 through JLCEDA Pro's native importProjectByProjectFile API into a specifically named new personal-account project. This uploads the private archive and creates a persistent account project, as authorized for this G0 task. Requires an authenticated online Pro session, exact slug absence, and a blank session; persists one attempt, requires two absence lookups before recovery, and caps total submissions at three. Returns exact Board/SCH/PCB identities, selecting a test Board by smallest associated schematic page count.",
+     "inputSchema":{"type":"object","properties":{"session_id":dict(_IDENTITY),"project_slug":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{2,47}$"},"project_friendly_name":{"type":"string","minLength":4,"maxLength":80}},"required":["session_id","project_slug","project_friendly_name"],"additionalProperties":False}},
     {"name":"pcb_import_reference_project","description":"Import one locally staged, public, license-checked KiCad/EAGLE ZIP into a NEW JLCEDA user-account project. This explicitly uploads the public source package to the JLCEDA account and creates a persistent project. Requires a blank JLCEDA Pro CLI session and a source ZIP below local/board-challenges/sources. Returns exact imported project/Board identities for a separate fresh-layout operation.",
      "inputSchema":{"type":"object","properties":{"session_id":dict(_IDENTITY),"source_path":{"type":"string","minLength":1,"maxLength":512,"description":"Repository-relative path below local/board-challenges/sources."},"project_slug":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{2,47}$"},"file_type":{"type":"string","enum":["KiCad","EAGLE"]},"destination":{"type":"string","const":"new_user_project"}},"required":["session_id","source_path","project_slug","file_type","destination"],"additionalProperties":False}},
     {"name":"pcb_eda_create_layout_board","description":"Within a registered imported open-source project, create a new Board linked to the exact source schematic and import schematic-derived components/nets. Verify a distinct PCB UUID, preserve the source Board, and confirm the new PCB begins with no copied tracks/vias/outline. The original imported Board is retained as the visual reference.",
      "inputSchema":{"type":"object","properties":{"copy_id":dict(_IDENTITY),"source_board_name":dict(_IDENTITY),"source_pcb_uuid":dict(_IDENTITY),"schematic_uuid":dict(_IDENTITY)},"required":["copy_id","source_board_name","source_pcb_uuid","schematic_uuid"],"additionalProperties":False}},
-    {"name":"pcb_eda_initialize_layout_board","description":"Initialize a registered fresh PCB Board from an independently copied source schematic. This recovery/continuation action checks the source PCB remains present, imports schematic-derived devices/nets to the distinct target PCB, and verifies there are no inherited tracks, vias or outline. Returns whether the imported source Board still has its original schematic link so any import side effect is visible.",
-     "inputSchema":{"type":"object","properties":{"copy_id":dict(_IDENTITY),"source_board_name":dict(_IDENTITY),"source_pcb_uuid":dict(_IDENTITY),"source_schematic_uuid":dict(_IDENTITY),"layout_board_name":dict(_IDENTITY),"layout_pcb_uuid":dict(_IDENTITY),"layout_schematic_uuid":dict(_IDENTITY)},"required":["copy_id","source_board_name","source_pcb_uuid","source_schematic_uuid","layout_board_name","layout_pcb_uuid","layout_schematic_uuid"],"additionalProperties":False}},
-    {"name":"pcb_eda_resume_layout","description":"Resume an imported reference project after creation left an exact orphan PCB/schematic pair. Re-checks source and target identities, associates those documents, imports with the documented force flag, verifies components/nets and empty route/outline geometry, then registers the fresh target PCB.",
+    {"name":"pcb_eda_recover_import_attempt","description":"Read-only timeout recovery for one saved uncertain schematic-import attempt. Requires its exact attempt ID and pre-import project Board inventory SHA. Compares the current Board tree with that baseline, never replays importChanges, and registers cleanup identities only if exactly one new complete Board/PCB/schematic triple is attributable.",
+     "inputSchema":{"type":"object","properties":{"copy_id":dict(_IDENTITY),"creation_id":dict(_IDENTITY)},"required":["copy_id","creation_id"],"additionalProperties":False}},
+    {"name":"pcb_eda_resume_recovered_schematic_import","description":"Perform one identity- and connectivity-fingerprint-bound importChanges attempt on the exact recovered blank PCB/SCH pair identified from a pre-import Board baseline. Calls importChanges once with the exact SCH UUID, compares native SCH/PCB/live physical Pads, resolves exact Device/Footprint UUID pairs and captures their native Device packages. Unknown/failed outcomes are never replayed. Returns G0 remains pending when native Pin-to-Pad library mapping is not decoded.",
+     "inputSchema":{"type":"object","properties":{"copy_id":dict(_IDENTITY),"creation_id":dict(_IDENTITY)},"required":["copy_id","creation_id"],"additionalProperties":False}},
+    {"name":"pcb_eda_initialize_layout_board","description":"Initialize one exact fresh Board from an independently copied source schematic. Optional session_id selects one live native CLI session. A blank session may open only the registered reference project UUID. When layout_pcb_uuid is omitted, the target Board must have no PCB and the action creates one attached to that Board. It imports the exact schematic with force=true, verifies the source Board is unchanged and the target has components/nets but no inherited tracks, vias or outline.",
+     "inputSchema":{"type":"object","properties":{"copy_id":dict(_IDENTITY),"source_board_name":dict(_IDENTITY),"source_pcb_uuid":dict(_IDENTITY),"source_schematic_uuid":dict(_IDENTITY),"layout_board_name":dict(_IDENTITY),"layout_pcb_uuid":{**dict(_IDENTITY),"description":"Exact existing target PCB UUID. Omit only when the uniquely identified target Board has no PCB yet."},"layout_schematic_uuid":dict(_IDENTITY),"session_id":dict(_IDENTITY)},"required":["copy_id","source_board_name","source_pcb_uuid","source_schematic_uuid","layout_board_name","layout_schematic_uuid"],"additionalProperties":False}},
+    {"name":"pcb_eda_initialize_copy_layout","description":"Create a schematic-derived layout Board from the exact schematic linked to one registered test Board clone. Uses the clone as source, rejects identity drift, and registers every derived Board/PCB/SCH document for cleanup.",
+     "inputSchema":{"type":"object","properties":{"copy_id":dict(_IDENTITY),"layout_board_name":dict(_IDENTITY),"layout_schematic_uuid":dict(_IDENTITY),"layout_pcb_uuid":dict(_IDENTITY)},"required":["copy_id","layout_board_name","layout_schematic_uuid"],"additionalProperties":False}},
+    {"name":"pcb_eda_resume_layout","description":"Resume an imported reference project after creation left an exact orphan PCB/schematic pair. Re-checks source and target identities, persists one import attempt per target PCB, associates the documents, imports with the documented force flag, verifies components/nets and empty route/outline geometry, then registers the fresh target. A false or unknown import result is recorded and that PCB cannot be replayed.",
      "inputSchema":{"type":"object","properties":{"copy_id":dict(_IDENTITY),"source_board_name":dict(_IDENTITY),"source_pcb_uuid":dict(_IDENTITY),"source_schematic_uuid":dict(_IDENTITY),"layout_pcb_uuid":dict(_IDENTITY),"layout_schematic_uuid":dict(_IDENTITY)},"required":["copy_id","source_board_name","source_pcb_uuid","source_schematic_uuid","layout_pcb_uuid","layout_schematic_uuid"],"additionalProperties":False}},
     {"name":"pcb_eda_register_visual_target","description":"Register an exact blank PCB in an imported open-source project for a visual-only footprint test. Proves that the target PCB is distinct from and empty relative to the source Board. It does not claim that schematic-derived device/net binding was imported.",
      "inputSchema":{"type":"object","properties":{"copy_id":dict(_IDENTITY),"source_board_name":dict(_IDENTITY),"source_pcb_uuid":dict(_IDENTITY),"layout_board_name":dict(_IDENTITY),"layout_pcb_uuid":dict(_IDENTITY)},"required":["copy_id","source_board_name","source_pcb_uuid","layout_board_name","layout_pcb_uuid"],"additionalProperties":False}},
-    {"name":"pcb_draw_preview","description":"Prepare a persisted 1..20 operation preview for a registered working copy and exact PCB UUID. Supports component translation/rotation, imported-library footprint-only visual instances, existing-net lines, through vias, and a closed outline in mil. Footprint-only instances are explicitly not schematic-linked and have no electrical net binding. Requires source-cited geometry limits. Does not check placement collisions, keepouts, SI/PI, or schematic equivalence.",
+    {"name":"pcb_draw_preview","description":"Prepare a persisted 1..20 operation preview for a registered working copy and exact PCB UUID. Supports component translation/rotation, explicit top/bottom component-layer placement, imported-library footprint-only visual instances, existing-net lines, through vias, and a closed outline in mil. Footprint-only instances are explicitly not schematic-linked and have no electrical net binding. Requires source-cited geometry limits. Does not check placement collisions, keepouts, SI/PI, or schematic equivalence.",
      "inputSchema":{"type":"object","properties":{"copy_id":dict(_IDENTITY),"pcb_uuid":dict(_IDENTITY),
          "operations":{"type":"array","minItems":1,"maxItems":20,"items":{"oneOf":_OP_SCHEMAS}},"constraints":_CONSTRAINTS},
          "required":["copy_id","pcb_uuid","operations","constraints"],"additionalProperties":False}},
     {"name":"pcb_draw_apply","description":"Apply an existing PCB drawing preview to its registered copy. Reject changed baselines, verify physical pads and created primitives, group edits and attempt rollback on failure. One attempt per plan; unknown outcomes require recovery. Does not save the native project or certify routing/DRC; returns baseline/after evidence under local/drawing.",
      "inputSchema":{"type":"object","properties":{"plan_id":dict(_IDENTITY)},"required":["plan_id"],"additionalProperties":False}},
+    {"name":"pcb_draw_auto_layout","description":"Run the JLCEDA-native PCB component auto-layout on one exact derived PCB in a registered test copy. Persists a single attempt and verifies component/pad/net identity plus stable layers and pre-existing track/via/pour/outline inventories. A vendor success result is not a placement-legality or DRC pass.",
+     "inputSchema":{"type":"object","properties":{"copy_id":dict(_IDENTITY),"pcb_uuid":dict(_IDENTITY)},"required":["copy_id","pcb_uuid"],"additionalProperties":False}},
+    {"name":"pcb_draw_auto_layout_status","description":"Poll one recorded JLCEDA-native auto-layout job and verify terminal component-pose, pad/net identity, layer inventory and pre-existing geometry readback. The result does not assess placement quality, DRC or manufacturability.",
+     "inputSchema":{"type":"object","properties":{"copy_id":dict(_IDENTITY),"attempt_id":dict(_IDENTITY)},"required":["copy_id","attempt_id"],"additionalProperties":False}},
+    {"name":"pcb_draw_set_four_layers","description":"Set one registered derived PCB in an isolated GUI test copy or inherited schematic-derived native project copy to four copper layers using the JLCEDA native layer API. Verifies exact target identity, four enabled SIGNAL layers and stable pad/net/track/via/pour/outline inventories, with command-group rollback. Does not choose manufacturer stackup properties.",
+     "inputSchema":{"type":"object","properties":{"copy_id":dict(_IDENTITY),"pcb_uuid":dict(_IDENTITY)},"required":["copy_id","pcb_uuid"],"additionalProperties":False}},
+    {"name":"pcb_draw_copy_source_outline","description":"Copy the exact native board outline from the registered test PCB clone onto one registered derived component-only PCB. Verifies polygon source readback and unchanged component/pad/net inventories. This adopts the source mechanical boundary, not a newly approved mechanical design.",
+     "inputSchema":{"type":"object","properties":{"copy_id":dict(_IDENTITY),"pcb_uuid":dict(_IDENTITY)},"required":["copy_id","pcb_uuid"],"additionalProperties":False}},
+    {"name":"pcb_draw_rebuild_copper","description":"Rebuild all existing native copper pours and internal-plane fills on one registered non-source four-layer copy. Persists a one-attempt receipt, uses a native command group, and verifies every pour fill and stable non-pour source records. Follow with native ratline and fresh DRC checks; unknown attempts require recovery.",
+     "inputSchema":{"type":"object","properties":{"copy_id":dict(_IDENTITY),"pcb_uuid":dict(_IDENTITY)},"required":["copy_id","pcb_uuid"],"additionalProperties":False}},
     {"name":"pcb_draw_export","description":"Export an applied working-copy plan as an unencrypted native epro2 artifact under local/drawing/exports. Rechecks target/source, verifies disk SHA-256 and bounded ZIP CRC. No original overwrite or cloud upload. Native reopening and DRC still required.",
      "inputSchema":{"type":"object","properties":{"plan_id":dict(_IDENTITY)},"required":["plan_id"],"additionalProperties":False}},
     {"name":"pcb_draw_export_manufacturing","description":"On a registered working copy and exact PCB UUID, rerun fresh native DRC and ratline checks, then export JLCEDA one-click Gerber/drill, BOM and pick-and-place files. Verifies target/source digests, disk hashes, ZIP integrity, four copper layers, outline/drill presence and BOM/CPL structure. Does not certify schematic equivalence, DFM, electrical performance or board-house acceptance.",
@@ -245,15 +458,551 @@ _DRAWING_TOOL_DEFS = (
      "inputSchema":{"type":"object","properties":{"route_plan_id":dict(_IDENTITY)},"required":["route_plan_id"],"additionalProperties":False}},
     {"name":"pcb_route_export","description":"Export a completed native-router result from its working copy to a new .epro2 artifact. Validates saved source digest, archive SHA-256 and bounded ZIP CRC. Does not reopen the archive or run DRC.",
      "inputSchema":{"type":"object","properties":{"route_plan_id":dict(_IDENTITY)},"required":["route_plan_id"],"additionalProperties":False}},
-    {"name":"pcb_eda_test_copy","description":"Create a temporary full Board test copy (linked schematic and PCB) in the current user EDA project using the native copy-board action. Records exact original/copy/project identities locally. This adds a Board to the account project and must be cleaned up after testing.",
+    {"name":"pcb_eda_test_copy","description":"Create a temporary full Board test copy from one exact source PCB in a live non-headless official CLI session. The fixed action verifies project/source identity, linked schematic and distinct copy PCB/Board, then records identities locally. Clean up the clone after testing.",
      "inputSchema":{"type":"object","properties":{"session_id":dict(_IDENTITY),"expected_project_uuid":dict(_IDENTITY),"source_pcb_uuid":dict(_IDENTITY),"backend":{"type":"string","enum":["cli"],"default":"cli"}},"required":["session_id","expected_project_uuid","source_pcb_uuid"],"additionalProperties":False}},
-    {"name":"pcb_eda_test_copy_cleanup","description":"Delete only the exact full Board test clone registered by pcb_eda_test_copy, after verifying original PCB/schematic still exist and no route job is running. Verifies clone documents are removed and originals remain.",
+    {"name":"pcb_eda_test_copy_cleanup","description":"Delete only the exact full Board test clone registered by pcb_eda_test_copy, after verifying original PCB/schematic still exist and no route job is running. Verifies Board, PCB and schematic inventories; returns cleanup_incomplete if an orphan clone document remains.",
      "inputSchema":{"type":"object","properties":{"copy_id":dict(_IDENTITY)},"required":["copy_id"],"additionalProperties":False}},
+    {"name":"pcb_eda_test_copy_resume","description":"Resume one existing registered test copy in a newly created empty headless CLI session. Rechecks the exact project, source Board/SCH and copied Board/SCH identities before rebinding local evidence; does not create or edit EDA documents.",
+     "inputSchema":{"type":"object","properties":{"copy_id":dict(_IDENTITY),"session_id":dict(_IDENTITY)},"required":["copy_id","session_id"],"additionalProperties":False}},
 )
 
 
 class ToolError(Exception):
     """A caller-safe, intentionally concise tool failure."""
+
+
+def _placement_structure_counts(input_path: Path) -> dict[str, int]:
+    try:
+        payload = json.loads(input_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ToolError("Normalized placement input is not readable JSON.") from exc
+    if not isinstance(payload, dict):
+        raise ToolError("Normalized placement input must be a JSON object.")
+
+    def rows(parent: dict[str, Any], key: str) -> list[Any]:
+        value = parent.get(key, [])
+        if not isinstance(value, list):
+            raise ToolError(f"Normalized placement field {key} must be an array.")
+        return value
+
+    polygon_vertices = 0
+
+    def count_polygon(points: Any) -> None:
+        nonlocal polygon_vertices
+        if not isinstance(points, list):
+            raise ToolError("Normalized placement polygon vertices must be an array.")
+        if len(points) > 256:
+            raise ToolError("A normalized placement polygon exceeds the 256-vertex limit.")
+        polygon_vertices += len(points)
+        if polygon_vertices > MAX_PLACEMENT_POLYGON_VERTICES:
+            raise ToolError("Normalized placement input exceeds model limits: polygon_vertices.")
+
+    components = rows(payload, "components")
+    geometries = rows(payload, "geometries")
+    nets = rows(payload, "nets")
+    count_polygon(rows(payload, "board_outline_mm"))
+    if len(components) > MAX_PLACEMENT_COMPONENTS:
+        raise ToolError("Normalized placement input exceeds model limits: components.")
+    if len(geometries) > MAX_PLACEMENT_GEOMETRIES:
+        raise ToolError("Normalized placement input exceeds model limits: geometries.")
+    if len(nets) > MAX_PLACEMENT_NETS:
+        raise ToolError("Normalized placement input exceeds model limits: nets.")
+    constraints = payload.get("constraints", {})
+    if not isinstance(constraints, dict):
+        raise ToolError("Normalized placement constraints must be an object.")
+
+    pads = 0
+    endpoints = 0
+    custom_polygons = 0
+
+    for geometry in geometries:
+        if not isinstance(geometry, dict):
+            raise ToolError("Normalized placement geometry entries must be objects.")
+        count_polygon(rows(geometry, "courtyard"))
+        geometry_pads = rows(geometry, "pads")
+        pads += len(geometry_pads)
+        if pads > MAX_PLACEMENT_PADS:
+            raise ToolError("Normalized placement input exceeds model limits: pads.")
+        for pad in geometry_pads:
+            if not isinstance(pad, dict):
+                raise ToolError("Normalized placement Pad entries must be objects.")
+            pad_polygons = rows(pad, "custom_copper_polygons_local_mm")
+            custom_polygons += len(pad_polygons)
+            if custom_polygons > MAX_PLACEMENT_PADS * 8:
+                raise ToolError("Normalized placement input exceeds model limits: custom_polygons.")
+            for polygon in pad_polygons:
+                count_polygon(polygon)
+
+    for net in nets:
+        if not isinstance(net, dict):
+            raise ToolError("Normalized placement Net entries must be objects.")
+        endpoints += len(rows(net, "endpoints"))
+        if endpoints > MAX_PLACEMENT_ENDPOINTS:
+            raise ToolError("Normalized placement input exceeds model limits: endpoints.")
+
+    relations = rows(constraints, "relations")
+    keepouts = rows(constraints, "keepouts")
+    edge_anchors = rows(constraints, "edge_anchors")
+    differential_pairs = rows(payload, "differential_pairs")
+    if len(relations) > MAX_PLACEMENT_RELATIONS:
+        raise ToolError("Normalized placement input exceeds model limits: relations.")
+    if len(keepouts) > MAX_PLACEMENT_KEEPOUTS:
+        raise ToolError("Normalized placement input exceeds model limits: keepouts.")
+    if len(edge_anchors) > MAX_PLACEMENT_EDGE_ANCHORS:
+        raise ToolError("Normalized placement input exceeds model limits: edge_anchors.")
+    if len(differential_pairs) > MAX_PLACEMENT_DIFFERENTIAL_PAIRS:
+        raise ToolError("Normalized placement input exceeds model limits: differential_pairs.")
+    for keepout in keepouts:
+        if not isinstance(keepout, dict):
+            raise ToolError("Normalized placement keepouts must be objects.")
+        count_polygon(rows(keepout, "polygon"))
+
+    pad_group_endpoints = 0
+    pad_group_pair_work = 0
+    for relation in relations:
+        if not isinstance(relation, dict):
+            raise ToolError("Normalized placement relations must be objects.")
+        pad_groups = relation.get("pad_groups", [])
+        if not isinstance(pad_groups, list):
+            raise ToolError("Normalized placement Pad groups must be an array.")
+        if pad_groups and len(pad_groups) != 2:
+            raise ToolError("Normalized placement Pad relations must have exactly two groups.")
+        group_sizes = []
+        for group in pad_groups:
+            if not isinstance(group, list):
+                raise ToolError("Normalized placement Pad groups must be arrays.")
+            if len(group) > MAX_PLACEMENT_PAD_GROUP_SIDE_SIZE:
+                raise ToolError("A normalized placement Pad group exceeds the endpoint limit.")
+            group_sizes.append(len(group))
+            pad_group_endpoints += len(group)
+            if pad_group_endpoints > MAX_PLACEMENT_PAD_GROUP_ENDPOINTS:
+                raise ToolError("Normalized placement input exceeds model limits: pad_group_endpoints.")
+        if len(group_sizes) == 2:
+            pad_group_pair_work += group_sizes[0] * group_sizes[1]
+            if pad_group_pair_work > MAX_PLACEMENT_PAD_GROUP_PAIR_WORK:
+                raise ToolError("Normalized placement input exceeds model limits: pad_group_pair_work.")
+
+    counts = {
+        "components": len(components),
+        "geometries": len(geometries),
+        "pads": pads,
+        "nets": len(nets),
+        "endpoints": endpoints,
+        "relations": len(relations),
+        "keepouts": len(keepouts),
+        "edge_anchors": len(edge_anchors),
+        "differential_pairs": len(differential_pairs),
+        "polygon_vertices": polygon_vertices,
+        "custom_polygons": custom_polygons,
+        "pad_group_endpoints": pad_group_endpoints,
+        "pad_group_pair_work": pad_group_pair_work,
+    }
+    bounds = {
+        "components": MAX_PLACEMENT_COMPONENTS,
+        "geometries": MAX_PLACEMENT_GEOMETRIES,
+        "pads": MAX_PLACEMENT_PADS,
+        "nets": MAX_PLACEMENT_NETS,
+        "endpoints": MAX_PLACEMENT_ENDPOINTS,
+        "relations": MAX_PLACEMENT_RELATIONS,
+        "keepouts": MAX_PLACEMENT_KEEPOUTS,
+        "edge_anchors": MAX_PLACEMENT_EDGE_ANCHORS,
+        "differential_pairs": MAX_PLACEMENT_DIFFERENTIAL_PAIRS,
+        "polygon_vertices": MAX_PLACEMENT_POLYGON_VERTICES,
+        "custom_polygons": MAX_PLACEMENT_PADS * 8,
+        "pad_group_endpoints": MAX_PLACEMENT_PAD_GROUP_ENDPOINTS,
+        "pad_group_pair_work": MAX_PLACEMENT_PAD_GROUP_PAIR_WORK,
+    }
+    exceeded = [name for name, maximum in bounds.items() if counts[name] > maximum]
+    if exceeded:
+        raise ToolError("Normalized placement input exceeds model limits: " + ", ".join(exceeded) + ".")
+    return counts
+
+
+def _placement_initial_grid_work(problem: Any, config: Any) -> tuple[int, int, int, int]:
+    """Estimate initial placement work and the largest per-component candidate list."""
+    work_limit = MAX_PLACEMENT_INITIAL_GRID_WORK_PER_OPTIMIZER_PASS
+    pose_list_limit = MAX_PLACEMENT_INITIAL_POSES_PER_COMPONENT
+    pitch = config.initial_grid_step_mm or config.grid_step_mm
+    outline = problem.board_outline
+    minimum_x = min(point.x_mm for point in outline) + config.edge_clearance_mm
+    maximum_x = max(point.x_mm for point in outline) - config.edge_clearance_mm
+    minimum_y = min(point.y_mm for point in outline) + config.edge_clearance_mm
+    maximum_y = max(point.y_mm for point in outline) - config.edge_clearance_mm
+
+    def capped_product(left: int, right: int, limit: int = work_limit) -> int:
+        if left == 0 or right == 0:
+            return 0
+        if left > limit // right:
+            return limit + 1
+        return left * right
+
+    def capped_sum(left: int, right: int, limit: int = work_limit) -> int:
+        if left > limit - right:
+            return limit + 1
+        return left + right
+
+    def axis_count(minimum: float, maximum: float) -> int:
+        if not math.isfinite(minimum) or not math.isfinite(maximum):
+            return work_limit + 1
+        if maximum < minimum:
+            return 0
+        span = maximum - minimum
+        if not math.isfinite(span):
+            return work_limit + 1
+        try:
+            ratio = span / pitch
+        except OverflowError:
+            return work_limit + 1
+        if not math.isfinite(ratio) or ratio > work_limit:
+            return work_limit + 1
+        return math.ceil(ratio) + 2
+
+    x_count = axis_count(minimum_x, maximum_x)
+    y_count = axis_count(minimum_y, maximum_y)
+    grid_points = capped_product(x_count, y_count)
+    per_candidate_grid_work = capped_sum(capped_sum(x_count, y_count), grid_points)
+    total_work = 0
+    per_candidate_work = per_candidate_grid_work
+    peak_component_work = 0
+    outline_anchor_ids = {
+        anchor.component_id
+        for anchor in problem.edge_anchors
+        if anchor.hard and anchor.edge == "outline"
+    }
+
+    outline_sample_bound = 0
+    if outline_anchor_ids:
+        for start, end in zip(outline, (*outline[1:], outline[0])):
+            edge_length = math.hypot(end.x_mm - start.x_mm, end.y_mm - start.y_mm)
+            samples = axis_count(0.0, edge_length)
+            outline_sample_bound = capped_sum(outline_sample_bound, samples)
+
+    components_by_id = {component.component_id: component for component in problem.components}
+    component_geometries = {
+        component.component_id: problem.geometries[component.geometry_id]
+        for component in problem.components
+    }
+    pad_counts = {
+        component_id: len(geometry.pads)
+        for component_id, geometry in component_geometries.items()
+    }
+    copper_primitive_counts = {component_id: 0 for component_id in components_by_id}
+    copper_vertex_counts = {component_id: 0 for component_id in components_by_id}
+    hole_counts = {
+        component_id: sum(pad.hole_diameter_mm is not None for pad in geometry.pads)
+        for component_id, geometry in component_geometries.items()
+    }
+    total_pad_count = sum(pad_counts.values())
+    total_hole_count = sum(hole_counts.values())
+    for component_id, geometry in component_geometries.items():
+        for pad in geometry.pads:
+            has_copper = not (pad.hole_diameter_mm is not None and pad.plated is False)
+            if pad.copper_layers and not any(layer.endswith(".Cu") for layer in pad.copper_layers):
+                has_copper = False
+            if not has_copper:
+                continue
+            if pad.shape == "custom" and pad.custom_copper_polygons_local_mm:
+                polygons = pad.custom_copper_polygons_local_mm
+                primitive_count = len(polygons)
+                vertex_count = sum(len(polygon) for polygon in polygons)
+            else:
+                primitive_count = 1
+                vertex_count = {
+                    "rect": 4,
+                    "custom": 4,
+                    "circle": 24,
+                    "oval": 18,
+                    "roundrect": 18,
+                }[pad.shape]
+            copper_primitive_counts[component_id] += primitive_count
+            copper_vertex_counts[component_id] += vertex_count
+    total_copper_primitive_count = sum(copper_primitive_counts.values())
+    total_copper_vertex_count = sum(copper_vertex_counts.values())
+    fixed_hole_count = len(problem.fixed_mechanical_holes)
+    fixed_surface_hole_count = sum(
+        hole.surface_copper_keepout_diameter_mm is not None
+        for hole in problem.fixed_mechanical_holes
+    )
+    courtyard_vertices = {
+        component_id: len(geometry.courtyard)
+        for component_id, geometry in component_geometries.items()
+    }
+    maximum_courtyard_vertices = max(courtyard_vertices.values(), default=0)
+    outline_vertex_count = len(outline)
+    keepout_vertex_count = sum(len(keepout.polygon) for keepout in problem.keepouts)
+
+    incident_endpoint_work = {component_id: 0 for component_id in components_by_id}
+    neighbor_count = {component_id: 0 for component_id in components_by_id}
+    for net in problem.nets:
+        endpoint_components = {component_id for component_id, _ in net.endpoints}
+        for component_id in endpoint_components:
+            incident_endpoint_work[component_id] += len(net.endpoints)
+            neighbor_count[component_id] += len(endpoint_components) - 1
+
+    soft_relation_work = {component_id: 0 for component_id in components_by_id}
+    hard_relation_work = {component_id: 0 for component_id in components_by_id}
+    for relation in problem.relations:
+        component_count = len(relation.components)
+        if relation.hard:
+            relation_cost = (
+                component_count * component_count
+                if relation.kind == "near"
+                else component_count
+            )
+            target = hard_relation_work
+        elif relation.kind == "near":
+            if relation.pad_groups:
+                left_count, right_count = map(len, relation.pad_groups)
+                relation_cost = left_count + right_count + left_count * right_count
+            else:
+                relation_cost = component_count * (component_count - 1) // 2
+            target = soft_relation_work
+        elif relation.kind == "same_side":
+            relation_cost = component_count
+            target = soft_relation_work
+        else:
+            continue
+        for component_id in relation.components:
+            target[component_id] += relation_cost
+
+    peak_pose_list_size = 0
+    for component in problem.components:
+        if component.locked:
+            continue
+        position_count = (
+            outline_sample_bound
+            if component.component_id in outline_anchor_ids
+            else grid_points
+        )
+        side_count = 2 if component.side == "fixed" else 1
+        orientation_count = len(component.allowed_rotations)
+        pose_count = capped_product(
+            position_count,
+            side_count * orientation_count,
+            pose_list_limit,
+        )
+        peak_pose_list_size = max(peak_pose_list_size, pose_count)
+        if pose_count > pose_list_limit:
+            return work_limit + 1, peak_pose_list_size, work_limit + 1, work_limit + 1
+
+        component_id = component.component_id
+        geometry_work = courtyard_vertices[component_id] * (
+            outline_vertex_count
+            + keepout_vertex_count
+            + max(0, len(problem.components) - 1) * maximum_courtyard_vertices
+        )
+        moving_primitive_count = copper_primitive_counts[component_id]
+        moving_vertex_count = copper_vertex_counts[component_id]
+        pad_work = 0
+        if problem.minimum_different_net_pad_clearance_mm is not None:
+            # Each static copper vertex is transformed once, then scanned for min/max X and Y bounds.
+            pad_work += (
+                total_copper_primitive_count
+                + 5 * total_copper_vertex_count
+                + moving_primitive_count * total_copper_primitive_count
+                + moving_vertex_count * total_copper_vertex_count
+            )
+        if problem.minimum_copper_edge_clearance_mm is not None:
+            pad_work += 2 * moving_vertex_count * outline_vertex_count
+        if problem.minimum_hole_copper_clearance_mm is not None:
+            hull_work = total_copper_vertex_count * (
+                1 + math.ceil(math.log2(max(2, total_copper_vertex_count)))
+            )
+            pad_work += (
+                hull_work
+                + hole_counts[component_id] * total_copper_vertex_count
+                + (total_hole_count + fixed_hole_count) * moving_vertex_count
+            )
+        if problem.minimum_hole_gap_mm is not None:
+            moving_holes = hole_counts[component_id]
+            pad_work += moving_holes * (total_hole_count + fixed_hole_count + moving_holes)
+        pad_work += (
+            moving_primitive_count * fixed_surface_hole_count
+            + moving_vertex_count * fixed_surface_hole_count
+        )
+
+        pose_cost = (
+            1
+            + len(problem.components)
+            + len(problem.relations)
+            + len(problem.edge_anchors)
+            + incident_endpoint_work[component_id]
+            + neighbor_count[component_id]
+            + soft_relation_work[component_id]
+            + hard_relation_work[component_id]
+            + geometry_work
+            + pad_work
+        )
+        sort_cost_per_pose = math.ceil(math.log2(max(2, pose_count)))
+        work_per_pose = pose_cost + sort_cost_per_pose
+        component_work = capped_product(pose_count, work_per_pose)
+        peak_component_work = max(peak_component_work, component_work)
+        if component_work > MAX_PLACEMENT_INITIAL_WORK_PER_COMPONENT:
+            return work_limit + 1, peak_pose_list_size, component_work, work_limit + 1
+        per_candidate_work = capped_sum(per_candidate_work, component_work)
+        if per_candidate_work > MAX_PLACEMENT_INITIAL_WORK_PER_CANDIDATE:
+            return work_limit + 1, peak_pose_list_size, peak_component_work, per_candidate_work
+
+    total_work = capped_product(config.candidate_count, per_candidate_work)
+    return total_work, peak_pose_list_size, peak_component_work, per_candidate_work
+
+
+def _placement_iteration_geometry_work_per_optimizer_pass(
+    problem: Any,
+    config: Any,
+    total_iterations_per_pass: int,
+) -> tuple[int, int]:
+    """Estimate repeated hard-geometry validation for one optimizer pass."""
+    limit = MAX_PLACEMENT_ITERATION_GEOMETRY_WORK_PER_OPTIMIZER_PASS
+    components_by_id = {component.component_id: component for component in problem.components}
+    geometries = {
+        component.component_id: problem.geometries[component.geometry_id]
+        for component in problem.components
+    }
+    copper_primitive_counts = {component_id: 0 for component_id in components_by_id}
+    copper_vertex_counts = {component_id: 0 for component_id in components_by_id}
+    hole_counts = {component_id: 0 for component_id in components_by_id}
+    for component_id, geometry in geometries.items():
+        for pad in geometry.pads:
+            if pad.hole_diameter_mm is not None:
+                hole_counts[component_id] += 1
+            has_copper = not (pad.hole_diameter_mm is not None and pad.plated is False)
+            if pad.copper_layers and not any(layer.endswith(".Cu") for layer in pad.copper_layers):
+                has_copper = False
+            if not has_copper:
+                continue
+            if pad.shape == "custom" and pad.custom_copper_polygons_local_mm:
+                primitive_count = len(pad.custom_copper_polygons_local_mm)
+                vertex_count = sum(map(len, pad.custom_copper_polygons_local_mm))
+            else:
+                primitive_count = 1
+                vertex_count = {
+                    "rect": 4,
+                    "custom": 4,
+                    "circle": 24,
+                    "oval": 18,
+                    "roundrect": 18,
+                }[pad.shape]
+            copper_primitive_counts[component_id] += primitive_count
+            copper_vertex_counts[component_id] += vertex_count
+
+    total_copper_primitive_count = sum(copper_primitive_counts.values())
+    total_copper_vertex_count = sum(copper_vertex_counts.values())
+    total_hole_count = sum(hole_counts.values())
+    fixed_hole_count = len(problem.fixed_mechanical_holes)
+    fixed_surface_hole_count = sum(
+        hole.surface_copper_keepout_diameter_mm is not None
+        for hole in problem.fixed_mechanical_holes
+    )
+    maximum_courtyard_vertices = max(
+        (len(geometry.courtyard) for geometry in geometries.values()), default=0
+    )
+    outline_vertex_count = len(problem.board_outline)
+    keepout_vertex_count = sum(len(item.polygon) for item in problem.keepouts)
+    hull_work = total_copper_vertex_count * (
+        1 + math.ceil(math.log2(max(2, total_copper_vertex_count)))
+    )
+
+    component_work = []
+    for component_id, component in components_by_id.items():
+        if component.locked:
+            continue
+        geometry = geometries[component_id]
+        moving_primitive_count = copper_primitive_counts[component_id]
+        moving_vertex_count = copper_vertex_counts[component_id]
+        work = len(geometry.courtyard) * (
+            outline_vertex_count
+            + keepout_vertex_count
+            + max(0, len(problem.components) - 1) * maximum_courtyard_vertices
+        )
+        if problem.minimum_different_net_pad_clearance_mm is not None:
+            # Static primitive construction transforms and bounds all copper vertices per moved component.
+            work += (
+                total_copper_primitive_count
+                + 5 * total_copper_vertex_count
+                + moving_primitive_count * total_copper_primitive_count
+                + moving_vertex_count * total_copper_vertex_count
+            )
+        if problem.minimum_copper_edge_clearance_mm is not None:
+            work += 2 * moving_vertex_count * outline_vertex_count
+        if problem.minimum_hole_copper_clearance_mm is not None:
+            work += (
+                hull_work
+                + hole_counts[component_id] * total_copper_vertex_count
+                + (total_hole_count + fixed_hole_count) * moving_vertex_count
+            )
+        if problem.minimum_hole_gap_mm is not None:
+            moving_holes = hole_counts[component_id]
+            work += moving_holes * (total_hole_count + fixed_hole_count + moving_holes)
+        work += (
+            moving_primitive_count * fixed_surface_hole_count
+            + moving_vertex_count * fixed_surface_hole_count
+        )
+        component_work.append(work)
+
+    component_work.sort(reverse=True)
+    if not component_work:
+        return 0, 0
+    single_move_work = component_work[0]
+    proposal_work = single_move_work
+    if config.coordinated_move_probability > 0 and len(component_work) > 1:
+        coordinated_work = component_work[0] + component_work[1]
+        proposal_work = max(single_move_work, coordinated_work)
+
+    if proposal_work > limit:
+        return limit + 1, proposal_work
+    iteration_total = min(limit + 1, proposal_work * total_iterations_per_pass)
+    return iteration_total, proposal_work
+
+
+def _placement_bbox_cell_score_work(
+    problem: Any,
+    config: Any,
+    total_iterations_per_optimizer_pass: int,
+    optimizer_pass_count: int,
+) -> tuple[int, int, int]:
+    """Bound bbox-grid congestion work across optimizer replay and independent scoring."""
+    if config.congestion_estimator != "bbox_cells_v1":
+        return 0, 0, 0
+
+    single_score_limit = MAX_PLACEMENT_BBOX_CELLS_PER_SCORE
+    total_score_limit = MAX_PLACEMENT_BBOX_CELL_SCORE_WORK
+    outline = problem.board_outline
+    minimum_x = min(point.x_mm for point in outline)
+    maximum_x = max(point.x_mm for point in outline)
+    minimum_y = min(point.y_mm for point in outline)
+    maximum_y = max(point.y_mm for point in outline)
+    grid_size = config.congestion_grid_size_mm
+
+    def axis_cell_count(minimum: float, maximum: float) -> int:
+        span = maximum - minimum
+        if not math.isfinite(span) or span < 0:
+            return single_score_limit + 1
+        ratio = span / grid_size
+        if not math.isfinite(ratio) or ratio > single_score_limit:
+            return single_score_limit + 1
+        return math.ceil(ratio) + 1
+
+    def capped_product(left: int, right: int, limit: int) -> int:
+        if left == 0 or right == 0:
+            return 0
+        if left > limit // right:
+            return limit + 1
+        return left * right
+
+    x_cells = axis_cell_count(minimum_x, maximum_x)
+    y_cells = axis_cell_count(minimum_y, maximum_y)
+    board_cells = capped_product(x_cells, y_cells, single_score_limit)
+    connected_net_count = sum(len(net.endpoints) >= 2 for net in problem.nets)
+    per_score_work = capped_product(board_cells, connected_net_count, single_score_limit)
+
+    score_call_count = (
+        optimizer_pass_count
+        * (total_iterations_per_optimizer_pass + 2 * config.candidate_count)
+        + config.candidate_count
+    )
+    total_score_work = capped_product(per_score_work, score_call_count, total_score_limit)
+    return total_score_work, per_score_work, score_call_count
 
 
 def _json_bytes(value: Any) -> bytes:
@@ -278,6 +1027,37 @@ def _validate_arg_keys(args: dict[str, Any], permitted: set[str]) -> None:
     unexpected = set(args) - permitted
     if unexpected:
         raise ToolError("Unexpected argument(s): " + ", ".join(sorted(unexpected)))
+
+
+def _validate_live_array_items(value: Any, prop: dict[str, Any], key: str) -> None:
+    if (not isinstance(value, list) or not prop.get("minItems", 0) <= len(value) <= prop.get("maxItems", 1000000) or
+            prop.get("uniqueItems") and len({json.dumps(item, ensure_ascii=False, sort_keys=True) for item in value}) != len(value)):
+        raise ToolError(f"{key} has invalid literal items or exceeds its bounds.")
+    item_schema = prop["items"]
+    for index, item in enumerate(value):
+        if item_schema["type"] == "string":
+            if (not isinstance(item, str) or not re.fullmatch(item_schema.get("pattern", ".*"), item) or
+                    len(item) > item_schema.get("maxLength", 256)):
+                raise ToolError(f"{key}[{index}] has invalid literal items or exceeds its bounds.")
+            continue
+        if item_schema["type"] != "object" or not isinstance(item, dict):
+            raise ToolError(f"{key}[{index}] has the wrong JSON type.")
+        properties = item_schema.get("properties", {})
+        _validate_arg_keys(item, set(properties) if item_schema.get("additionalProperties") is False else set(item))
+        missing = set(item_schema.get("required", [])) - set(item)
+        if missing:
+            raise ToolError(f"{key}[{index}] is missing required fields: " + ", ".join(sorted(missing)))
+        for item_key, item_value in item.items():
+            child = properties[item_key]
+            if child["type"] == "string":
+                if (not isinstance(item_value, str) or len(item_value) < child.get("minLength", 0) or
+                        len(item_value) > child.get("maxLength", 256) or any(ord(char) < 32 for char in item_value) or
+                        "pattern" in child and not re.fullmatch(child["pattern"], item_value)):
+                    raise ToolError(f"{key}[{index}].{item_key} is invalid.")
+            elif child["type"] == "array":
+                _validate_live_array_items(item_value, child, f"{key}[{index}].{item_key}")
+            else:
+                raise ToolError(f"{key}[{index}].{item_key} has an unsupported schema type.")
 
 
 def _query_and_limit(args: dict[str, Any], *, query_required: bool, default_limit: int, max_limit: int):
@@ -325,10 +1105,347 @@ class PcbMcpServer:
                 annotations.update(readOnlyHint=False, idempotentHint=False)
             tools.append(dict(tool, annotations=annotations))
         for tool in _DRAWING_TOOL_DEFS:
-            status_read=tool["name"]=="pcb_route_status"
+            status_read=tool["name"] in {"pcb_draw_auto_layout_status","pcb_route_status"}
             tools.append(dict(tool, annotations={"readOnlyHint":status_read,"destructiveHint":False,
                 "idempotentHint":status_read,"openWorldHint":True}))
+        for tool in _IR_TOOL_DEFS:
+            tools.append(dict(tool, annotations=dict(TOOL_ANNOTATIONS)))
+        for tool in _PLACEMENT_TOOL_DEFS:
+            preflight = tool["name"] == "pcb_placement_candidate_preflight"
+            tools.append(dict(tool, annotations={
+                "readOnlyHint": preflight,
+                "destructiveHint": False,
+                "idempotentHint": preflight,
+                "openWorldHint": False,
+            }))
         return tools
+
+    def _placement_candidate_preflight(self, args: dict[str, Any]) -> dict[str, Any]:
+        schema = next(
+            tool for tool in _PLACEMENT_TOOL_DEFS
+            if tool["name"] == "pcb_placement_candidate_preflight"
+        )["inputSchema"]
+        _validate_arg_keys(args, set(schema["properties"]))
+        if set(args) != set(schema["required"]):
+            raise ToolError("experiment_id and candidate_id are required.")
+        for key, value in args.items():
+            if not isinstance(value, str) or not re.fullmatch(schema["properties"][key]["pattern"], value):
+                raise ToolError(f"{key} has an invalid format.")
+        if self._drawing_service is None:
+            tools_path = str(self.root / "tools")
+            if tools_path not in sys.path:
+                sys.path.insert(0, tools_path)
+            module = _load_module("pcb_drawing", self.root / "tools" / "drawing.py")
+            self._drawing_service = module.DrawingService(self.root)
+        try:
+            return self._drawing_service.placement_candidate_preflight(
+                args["experiment_id"], args["candidate_id"]
+            )
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
+
+    def _placement(self, args: dict[str, Any]) -> dict[str, Any]:
+        schema = next(tool for tool in _PLACEMENT_TOOL_DEFS if tool["name"] == "pcb_placement_run")["inputSchema"]
+        _validate_arg_keys(args, set(schema["properties"]))
+        if set(args) != set(schema["required"]):
+            raise ToolError("input_path, input_sha256, experiment_id, and hypothesis are required.")
+
+        input_path_text = args["input_path"]
+        input_sha256 = args["input_sha256"]
+        experiment_id = args["experiment_id"]
+        hypothesis = args["hypothesis"]
+        for key, value in (("input_path", input_path_text), ("input_sha256", input_sha256),
+                           ("experiment_id", experiment_id), ("hypothesis", hypothesis)):
+            prop = schema["properties"][key]
+            if (not isinstance(value, str) or len(value) < prop.get("minLength", 0)
+                    or len(value) > prop.get("maxLength", 1000) or any(ord(char) < 32 for char in value)):
+                raise ToolError(f"{key} must be a bounded string without control characters.")
+            if "pattern" in prop and not re.fullmatch(prop["pattern"], value):
+                raise ToolError(f"{key} has an invalid format.")
+        if not hypothesis.strip():
+            raise ToolError("hypothesis must not be empty.")
+
+        normalized = input_path_text.replace("\\", "/")
+        pure_windows = PureWindowsPath(input_path_text)
+        segments = normalized.split("/")
+        if (Path(input_path_text).is_absolute() or pure_windows.is_absolute() or pure_windows.drive
+                or any(segment in {"", ".", ".."} or ":" in segment or "\x00" in segment for segment in segments)
+                or segments[:3] != ["local", "board-challenges", "analysis"]
+                or len(segments) != 4 or Path(segments[-1]).suffix.casefold() != ".json"):
+            raise ToolError("input_path must name a direct-child JSON file in local/board-challenges/analysis/.")
+
+        analysis_dir = self.root / "local" / "board-challenges" / "analysis"
+        current = self.root
+        for segment in segments:
+            current = current / segment
+            if self._is_link(current):
+                raise ToolError("Placement inputs may not traverse symbolic links or junctions.")
+        input_path = current.resolve()
+        resolved_analysis_dir = analysis_dir.resolve()
+        if (resolved_analysis_dir != analysis_dir or not resolved_analysis_dir.is_relative_to(self.root)
+                or not resolved_analysis_dir.is_dir() or not input_path.is_relative_to(resolved_analysis_dir)
+                or not input_path.is_file() or self._is_link(input_path)):
+            raise ToolError("The normalized placement input is unavailable inside the analysis directory.")
+        if input_path.stat().st_size > 16 * 1024 * 1024:
+            raise ToolError("The normalized placement input exceeds the 16 MiB limit.")
+        actual_input_sha256 = hashlib.sha256(input_path.read_bytes()).hexdigest()
+        if actual_input_sha256 != input_sha256:
+            raise ToolError("input_path does not match the requested SHA-256.")
+        structure = _placement_structure_counts(input_path)
+
+        try:
+            if str(self.root) not in sys.path:
+                sys.path.insert(0, str(self.root))
+            from tools.placement_cli import read_problem
+
+            problem, optimizer_config = read_problem(input_path)
+        except Exception as exc:
+            raise ToolError(f"Normalized placement input could not be validated ({type(exc).__name__}).") from exc
+        (
+            initial_grid_work,
+            peak_pose_list_size,
+            peak_component_work,
+            initial_work_per_candidate,
+        ) = _placement_initial_grid_work(problem, optimizer_config)
+        if peak_pose_list_size > MAX_PLACEMENT_INITIAL_POSES_PER_COMPONENT:
+            raise ToolError(
+                "Normalized placement input exceeds the MCP per-component initial candidate-list limit."
+            )
+        if peak_component_work > MAX_PLACEMENT_INITIAL_WORK_PER_COMPONENT:
+            raise ToolError(
+                "Normalized placement input exceeds the MCP per-component initial geometry budget."
+            )
+        if initial_work_per_candidate > MAX_PLACEMENT_INITIAL_WORK_PER_CANDIDATE:
+            raise ToolError("Normalized placement input exceeds the MCP per-candidate initial compute budget.")
+        # Initial placement is recomputed in each optimizer pass.
+        full_pipeline_initial_grid_work = min(
+            OPTIMIZER_PIPELINE_PASS_COUNT * MAX_PLACEMENT_INITIAL_GRID_WORK_PER_OPTIMIZER_PASS + 1,
+            initial_grid_work * OPTIMIZER_PIPELINE_PASS_COUNT,
+        )
+        full_pipeline_initial_grid_work_limit = (
+            OPTIMIZER_PIPELINE_PASS_COUNT * MAX_PLACEMENT_INITIAL_GRID_WORK_PER_OPTIMIZER_PASS
+        )
+        if full_pipeline_initial_grid_work > full_pipeline_initial_grid_work_limit:
+            raise ToolError("Normalized placement input exceeds the MCP initial-grid compute budget.")
+        total_iterations_per_pass = (
+            optimizer_config.candidate_count * optimizer_config.iterations_per_candidate
+        )
+        if total_iterations_per_pass > MAX_PLACEMENT_TOTAL_ITERATIONS:
+            raise ToolError(
+                f"MCP placement runs are limited to {MAX_PLACEMENT_TOTAL_ITERATIONS} optimizer iterations."
+            )
+        iteration_geometry_work_per_pass, per_proposal_geometry_work = (
+            _placement_iteration_geometry_work_per_optimizer_pass(
+                problem,
+                optimizer_config,
+                total_iterations_per_pass,
+            )
+        )
+        # Simulated-annealing proposals and hard-geometry gates are also replayed twice.
+        full_pipeline_iteration_geometry_work = (
+            iteration_geometry_work_per_pass * OPTIMIZER_PIPELINE_PASS_COUNT
+        )
+        full_pipeline_iteration_geometry_work_limit = (
+            OPTIMIZER_PIPELINE_PASS_COUNT * MAX_PLACEMENT_ITERATION_GEOMETRY_WORK_PER_OPTIMIZER_PASS
+        )
+        if per_proposal_geometry_work > MAX_PLACEMENT_GEOMETRY_WORK_PER_PROPOSAL:
+            raise ToolError("Normalized placement input exceeds the per-proposal geometry work limit.")
+        if full_pipeline_iteration_geometry_work > full_pipeline_iteration_geometry_work_limit:
+            raise ToolError("Normalized placement input exceeds the iteration geometry compute budget.")
+        bbox_cell_score_work, bbox_cells_per_score, _congestion_score_calls = (
+            _placement_bbox_cell_score_work(
+                problem,
+                optimizer_config,
+                total_iterations_per_pass,
+                OPTIMIZER_PIPELINE_PASS_COUNT,
+            )
+        )
+        if bbox_cells_per_score > MAX_PLACEMENT_BBOX_CELLS_PER_SCORE:
+            raise ToolError("Normalized placement input exceeds the per-score bbox congestion cell limit.")
+        if bbox_cell_score_work > MAX_PLACEMENT_BBOX_CELL_SCORE_WORK:
+            raise ToolError("Normalized placement input exceeds the bbox congestion score-call budget.")
+        # The general linear proposal-work allowance is pass-scoped as well.
+        iteration_work_per_pass = total_iterations_per_pass * sum(
+            structure[key]
+            for key in (
+                "components", "pads", "nets", "endpoints", "relations", "keepouts",
+                "edge_anchors", "differential_pairs", "polygon_vertices", "pad_group_pair_work",
+            )
+        )
+        full_pipeline_iteration_work = iteration_work_per_pass * OPTIMIZER_PIPELINE_PASS_COUNT
+        full_pipeline_iteration_work_limit = (
+            MAX_PLACEMENT_ITERATION_WORK_PER_OPTIMIZER_PASS * OPTIMIZER_PIPELINE_PASS_COUNT
+        )
+        verification_geometry_work = optimizer_config.candidate_count * (
+            structure["components"] ** 2 + structure["pads"] ** 2 + structure["polygon_vertices"]
+        )
+        if (full_pipeline_iteration_work > full_pipeline_iteration_work_limit
+                or verification_geometry_work > MAX_PLACEMENT_GEOMETRY_WORK_PER_VERIFICATION_PASS):
+            raise ToolError("Normalized placement input exceeds the MCP compute budget.")
+        if self._is_link(analysis_dir) or analysis_dir.resolve() != resolved_analysis_dir:
+            raise ToolError("The ignored placement output directory changed during preflight.")
+
+        try:
+            from tools.placement_pipeline import run_pipeline
+
+            result = run_pipeline(
+                input_path,
+                resolved_analysis_dir,
+                experiment_id=experiment_id,
+                hypothesis=hypothesis,
+                expected_input_sha256=input_sha256,
+            )
+        except (FileExistsError, ValueError) as exc:
+            raise ToolError(str(exc)) from exc
+        except Exception as exc:
+            raise ToolError(f"Placement pipeline could not run ({type(exc).__name__}).") from exc
+
+        return {
+            "status": result["status"],
+            "experiment_id": experiment_id,
+            "input_sha256": result.get("input_sha256"),
+            "candidate_count": result.get("candidate_count"),
+            "hard_feasible_candidate_count": result.get("hard_feasible_candidate_count"),
+            "learning_disposition": result.get("learning_disposition", "recorded_no_promotion"),
+            "input_provenance": result.get("input_provenance", "file_sha256_only"),
+            "source_evidence_authenticated": result.get("source_evidence_authenticated") is True,
+            "source_provenance_status": result.get("source_provenance_status", "not_authenticated"),
+            "source_hard_rules_verified": result.get("source_hard_rules_verified") is True,
+            "artifacts": {
+                label: {
+                    "name": artifact["name"],
+                    "local_path": f"local/board-challenges/analysis/{artifact['name']}",
+                    "sha256": artifact["sha256"],
+                }
+                for label, artifact in sorted(result.get("artifacts", {}).items())
+            },
+            "eda_called": False,
+            "pose_data_returned": False,
+        }
+
+    def _pcb_ir(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        definition = next(tool for tool in _IR_TOOL_DEFS if tool["name"] == name)
+        schema = definition["inputSchema"]
+        _validate_arg_keys(args, set(schema["properties"]))
+        for key in schema.get("required", []):
+            if key not in args:
+                raise ToolError(f"{key} is required.")
+        for key, value in args.items():
+            prop = schema["properties"][key]
+            expected = prop["type"]
+            valid = {
+                "string": isinstance(value, str),
+                "boolean": type(value) is bool,
+                "integer": type(value) is int,
+                "object": isinstance(value, dict),
+            }[expected]
+            if not valid:
+                raise ToolError(f"{key} has the wrong JSON type.")
+            if expected == "string" and (not value or len(value) > prop.get("maxLength", 256) or
+                                          any(ord(char) < 32 for char in value)):
+                raise ToolError(f"{key} must be a short nonempty string.")
+            if expected == "integer" and not prop["minimum"] <= value <= prop["maximum"]:
+                raise ToolError(f"{key} is outside its integer bounds.")
+        if name in {"pcb_ir_inspect", "pcb_ir_compare_native_netlist", "pcb_ir_compare_schematic_netlist"}:
+            try:
+                archive = self._resolve_archive(args["path"])
+                adapter_module = _load_module("pcb_ir_adapters", self.root / "tools" / "pcb_ir_adapters.py")
+                reader_module = _load_module("pcb_ir_reader_for_ir", self.root / "tools" / "epro2.py")
+                project = adapter_module.Epro2Adapter(reader_module=reader_module).read(archive)
+                if name == "pcb_ir_inspect":
+                    board_uuid = args.get("board_uuid")
+                    summary = adapter_module.summarize_ir(project, board_uuid)
+                    selected = [board for board in project.boards if board_uuid is None or board.uuid == board_uuid]
+                    comparisons = [adapter_module.compare_schematic_to_pcb(project, board.uuid)
+                                   for board in selected if board.schematic_uuid is not None]
+                    findings = adapter_module.validate_ir(project)
+                    return {
+                        "status": "inspected",
+                        "summary": summary,
+                        "schematic_to_pcb": comparisons,
+                        "structural_validation": {
+                            "status": "pass" if not any(item.level.value == "error" for item in findings) else "fail",
+                            "diagnostic_count": len(findings),
+                            "diagnostics": [{"level": item.level.value, "code": item.code,
+                                             "entity_type": item.entity_type, "entity_id": item.entity_id}
+                                            for item in findings[:50]],
+                        },
+                    }
+            except ValueError as exc:
+                raise ToolError(f"PCB-IR adapter rejected the source ({type(exc).__name__}).") from exc
+
+            board = next((item for item in project.boards if item.uuid == args["board_uuid"]), None)
+            if board is None:
+                raise ToolError("board_uuid does not identify a Board in the selected archive.")
+            digest = args["native_netlist_sha256"]
+            if not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise ToolError("native_netlist_sha256 must be a lowercase SHA-256 digest.")
+            directory = self.root / "local" / "eda-snapshots"
+            artifact = directory / f"{digest}.netlist"
+            for node in (self.root / "local", directory, artifact):
+                if self._is_link(node) or not node.resolve().is_relative_to(self.root):
+                    raise ToolError("Native netlist evidence must be a regular file under local/eda-snapshots/.")
+            if not artifact.is_file() or artifact.stat().st_size > 80 * 1024 * 1024:
+                raise ToolError("The content-addressed native netlist is missing or too large.")
+            raw = artifact.read_bytes()
+            if hashlib.sha256(raw).hexdigest() != digest:
+                raise ToolError("Native netlist evidence failed its SHA-256 check.")
+            try:
+                snapshot = adapter_module.JlcProNetlistAdapter().read(raw)
+            except ValueError as exc:
+                raise ToolError("Saved native netlist has an unsupported or malformed schema.") from exc
+            if name == "pcb_ir_compare_schematic_netlist":
+                capture_digest = args["capture_receipt_sha256"]
+                if not re.fullmatch(r"[0-9a-f]{64}", capture_digest):
+                    raise ToolError("capture_receipt_sha256 must be a lowercase SHA-256 digest.")
+                receipt_path = directory / f"{digest}.{capture_digest}.capture.json"
+                if self._is_link(receipt_path) or not receipt_path.resolve().is_relative_to(self.root):
+                    raise ToolError("Schematic capture receipt must be a regular file under local/eda-snapshots/.")
+                if not receipt_path.is_file() or receipt_path.stat().st_size > 16 * 1024:
+                    raise ToolError("The content-addressed schematic capture receipt is missing or too large.")
+                receipt_raw = receipt_path.read_bytes()
+                if hashlib.sha256(receipt_raw).hexdigest() != capture_digest:
+                    raise ToolError("Schematic capture receipt failed its SHA-256 check.")
+                try:
+                    receipt = json.loads(receipt_raw.decode("utf-8"))
+                    compared = adapter_module.compare_schematic_netlist_to_board(
+                        project, board.uuid, snapshot, receipt, len(raw),
+                        sample_limit=args.get("sample_limit", 10),
+                    )
+                except (ValueError, UnicodeError, json.JSONDecodeError) as exc:
+                    raise ToolError("Schematic netlist capture could not be verified against the selected archive.") from exc
+                compared["capture_receipt_sha256"] = capture_digest
+                if not args.get("include_mismatch_samples", False):
+                    compared.pop("mismatch_samples", None)
+                return compared
+
+            comparison = adapter_module.compare_board_to_jlc_netlist(board, project.source_sha256, snapshot,
+                                                                      sample_limit=args.get("sample_limit", 10))
+            result = {
+                "status": comparison.status.value,
+                "source_sha256": comparison.source_sha256,
+                "native_netlist_sha256": comparison.native_netlist_sha256,
+                "board_uuid": comparison.board_uuid,
+                "source_pad_instances": comparison.source_pad_instances,
+                "native_pad_instances": comparison.native_pad_instances,
+                "matched_instances": comparison.matched_instances,
+                "missing_instances": comparison.missing_instances,
+                "extra_instances": comparison.extra_instances,
+                "mismatch_samples": list(comparison.mismatch_samples),
+            }
+            if not args.get("include_mismatch_samples", False):
+                result.pop("mismatch_samples", None)
+            result["scope"] = "This compares native PCB PAD_NET declarations with a saved JLCEDA PCB netlist."
+            return result
+
+        rule_module = _load_module("pcb_rule_engine", self.root / "tools" / "pcb_rules.py")
+        try:
+            pack = rule_module.RulePack.from_dict(args["rule_pack"])
+            results = rule_module.evaluate_rule_pack(pack, args["facts"])
+            ir_core = _load_module("pcb_ir_core", self.root / "tools" / "pcb_ir.py")
+            return ir_core.to_jsonable(rule_module.summarize_results(results))
+        except (ValueError, TypeError) as exc:
+            raise ToolError(f"Rule pack could not be evaluated ({type(exc).__name__}).") from exc
 
     def _drawing(self,name,args):
         schema=next(t for t in _DRAWING_TOOL_DEFS if t["name"]==name)["inputSchema"]
@@ -343,15 +1460,42 @@ class PcbMcpServer:
             self._drawing_service=module.DrawingService(self.root)
         try:
             if name=="pcb_eda_copy":return self._drawing_service.copy_project(args["path"])
+            if name=="pcb_eda_recover_schematic_only_copy_identity":
+                return self._drawing_service.recover_native_schematic_only_copy_identity(args["copy_id"])
+            if name=="pcb_eda_create_empty_pcb_for_schematic_only_board":
+                return self._drawing_service.create_empty_pcb_for_schematic_only_board(
+                    args["copy_id"],args["board_name"],args["schematic_uuid"],args["page_uuid"])
+            if name=="pcb_eda_apply_rp2040_source_no_connect":
+                return self._drawing_service.apply_rp2040_source_no_connect(args["copy_id"],args["creation_id"])
+            if name=="pcb_eda_resume_rp2040_schematic_import_validation":
+                return self._drawing_service.resume_rp2040_schematic_import_validation(args["copy_id"],args["creation_id"])
+            if name=="pcb_eda_import_local_epro2":return self._drawing_service.import_local_epro2(args["session_id"])
+            if name=="pcb_eda_import_public_project_local":return self._drawing_service.import_local_public_epro2(args["session_id"],args["source_id"])
+            if name=="pcb_eda_import_rp2040_local_kicad":return self._drawing_service.import_local_rp2040_kicad(args["session_id"])
+            if name=="pcb_eda_import_cloud_epro2":return self._drawing_service.import_cloud_epro2(
+                args["session_id"],args["project_slug"],args["project_friendly_name"])
             if name=="pcb_import_reference_project":
                 if args["destination"]!="new_user_project":raise ToolError("Only an explicitly named new user project destination is supported.")
                 return self._drawing_service.import_reference_project(args["session_id"],args["source_path"],args["project_slug"],args["file_type"])
             if name=="pcb_eda_create_layout_board":return self._drawing_service.create_board_from_schematic(**args)
+            if name=="pcb_eda_recover_import_attempt":return self._drawing_service.recover_schematic_import_attempt(**args)
+            if name=="pcb_eda_resume_recovered_schematic_import":return self._drawing_service.resume_recovered_schematic_import(**args)
             if name=="pcb_eda_initialize_layout_board":return self._drawing_service.initialize_layout_board(**args)
+            if name=="pcb_eda_initialize_copy_layout":
+                record=self._drawing_service._copy_record(args["copy_id"])
+                return self._drawing_service.initialize_copy_layout_board(args["copy_id"],record.get("copy_board_name"),
+                    record.get("pcb_uuid"),record.get("schematic_uuid"),args["layout_board_name"],
+                    args["layout_schematic_uuid"],args.get("layout_pcb_uuid"))
             if name=="pcb_eda_resume_layout":return self._drawing_service.associate_reference_layout_board(**args)
             if name=="pcb_eda_register_visual_target":return self._drawing_service.register_visual_layout_target(**args)
+            if name=="pcb_eda_create_project_device_from_source":return self._drawing_service.create_project_device_from_source(**args)
             if name=="pcb_draw_preview":return self._drawing_service.prepare(**args)
+            if name=="pcb_draw_auto_layout":return self._drawing_service.auto_layout_board(args["copy_id"],args["pcb_uuid"])
+            if name=="pcb_draw_auto_layout_status":return self._drawing_service.auto_layout_status(args["copy_id"],args["attempt_id"])
+            if name=="pcb_draw_set_four_layers":return self._drawing_service.set_four_copper_layers(args["copy_id"],args["pcb_uuid"])
+            if name=="pcb_draw_copy_source_outline":return self._drawing_service.copy_source_board_outline(args["copy_id"],args["pcb_uuid"])
             if name=="pcb_draw_export":return self._drawing_service.export(args["plan_id"])
+            if name=="pcb_draw_rebuild_copper":return self._drawing_service.rebuild_copper(args["copy_id"],args["pcb_uuid"])
             if name=="pcb_draw_export_manufacturing":return self._drawing_service.export_manufacturing(args["copy_id"],args["pcb_uuid"])
             if name=="pcb_draw_apply":return self._drawing_service.apply(args["plan_id"])
             if name=="pcb_route_preview":return self._drawing_service.preview_routing(**args)
@@ -363,6 +1507,7 @@ class PcbMcpServer:
                 if args.get("backend","cli")!="cli":raise ValueError("Test-copy creation requires native CLI.")
                 return self._drawing_service.create_gui_pcb_copy(args["session_id"],args["expected_project_uuid"],args["source_pcb_uuid"])
             if name=="pcb_eda_test_copy_cleanup":return self._drawing_service.cleanup_gui_pcb_copy(args["copy_id"])
+            if name=="pcb_eda_test_copy_resume":return self._drawing_service.resume_gui_pcb_copy(args["copy_id"],args["session_id"])
         except ValueError as exc:
             raise ToolError(str(exc)) from exc
 
@@ -415,11 +1560,193 @@ class PcbMcpServer:
             target.unlink()
         else:
             target.replace(content_path)
-        return dict(result, value=dict(value, native_netlist={
+        native_metadata = {
             "format": native.get("format"), "sha256": digest, "bytes": len(raw),
             "local_path": content_path.relative_to(self.root).as_posix(),
             "comparison_performed": False,
-        }))
+        }
+        action_evidence = result.get("evidence") if isinstance(result.get("evidence"), dict) else {}
+        action_script_sha256 = action_evidence.get("script_sha256")
+        receipt = self._netlist_capture_receipt(value, native, digest, len(raw), action_script_sha256)
+        if receipt is not None:
+            receipt_path, receipt_digest = self._save_netlist_capture_receipt(receipt, digest)
+            native_metadata["capture_receipt"] = {
+                "sha256": receipt_digest,
+                "local_path": receipt_path.relative_to(self.root).as_posix(),
+            }
+        return dict(result, value=dict(value, native_netlist=native_metadata))
+
+    @staticmethod
+    def _netlist_capture_receipt(value: dict[str, Any], native: dict[str, Any],
+                                 digest: str, byte_count: int,
+                                 action_script_sha256: Any) -> dict[str, Any] | None:
+        kind = value.get("kind")
+        project_uuid = value.get("project_uuid")
+        document_uuid = value.get("document_uuid")
+        pcb_uuid = value.get("pcb_uuid")
+        schematic_uuid = value.get("schematic_uuid")
+        units = value.get("units")
+        source_digest = value.get("source_document_sha256")
+        captured_at = value.get("captured_at_utc")
+        editor_version = value.get("editor_version")
+        if (native.get("format") != "JLCEDA" or
+                kind not in {"pcb", "schematic"} or
+                any(not isinstance(item, str) or not item for item in
+                    (project_uuid, document_uuid, pcb_uuid, units, captured_at)) or
+                not isinstance(source_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", source_digest) or
+                not isinstance(action_script_sha256, str) or
+                not re.fullmatch(r"[0-9a-f]{64}", action_script_sha256) or
+                (kind == "pcb" and (document_uuid != pcb_uuid or units != "mil")) or
+                (kind == "schematic" and (not isinstance(schematic_uuid, str) or not schematic_uuid or units != "10mil"))):
+            return None
+        if editor_version is not None and not isinstance(editor_version, str):
+            return None
+        return {
+            "capture_format": "jlceda-native-netlist-capture",
+            "capture_version": 1,
+            "action_script_sha256": action_script_sha256,
+            "kind": kind,
+            "project_uuid": project_uuid,
+            "document_uuid": document_uuid,
+            "source_document_sha256": source_digest,
+            "pcb_uuid": pcb_uuid,
+            "schematic_uuid": schematic_uuid,
+            "units": units,
+            "editor_version": editor_version,
+            "captured_at_utc": captured_at,
+            "native_netlist": {
+                "format": native.get("format"),
+                "sha256": digest,
+                "bytes": byte_count,
+            },
+        }
+
+    def _save_netlist_capture_receipt(self, receipt: dict[str, Any], netlist_digest: str) -> tuple[Path, str]:
+        directory = self.root / "local" / "eda-snapshots"
+        serialized = json.dumps(receipt, ensure_ascii=False, sort_keys=True,
+                                separators=(",", ":"), allow_nan=False).encode("utf-8")
+        receipt_digest = hashlib.sha256(serialized).hexdigest()
+        receipt_path = directory / f"{netlist_digest}.{receipt_digest}.capture.json"
+        for node in (self.root / "local", directory, receipt_path):
+            if self._is_link(node) or not node.resolve().is_relative_to(self.root):
+                raise ToolError("Netlist capture receipt path must remain under local/eda-snapshots/.")
+        if receipt_path.exists():
+            existing = receipt_path.read_bytes()
+            if hashlib.sha256(existing).hexdigest() != receipt_digest or existing != serialized:
+                raise ToolError("Existing netlist capture receipt failed its content hash.")
+            return receipt_path, receipt_digest
+        temporary = directory / f".{uuid.uuid4().hex}.capture.tmp"
+        try:
+            with temporary.open("xb") as stream:
+                stream.write(serialized)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, receipt_path)
+        except Exception:
+            temporary.unlink(missing_ok=True)
+            raise
+        return receipt_path, receipt_digest
+
+    def _save_mounting_hole_capture(self, args: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+        value = result.get("value")
+        evidence = result.get("evidence")
+        if not isinstance(value, dict) or value.get("ok") is not True or value.get("read_only") is not True:
+            raise ToolError("Mounting-hole capture did not return a successful read-only result.")
+        identities = {
+            "project_uuid": args["expected_project_uuid"],
+            "pcb_uuid": args["pcb_uuid"],
+            "board_name": args["board_name"],
+            "schematic_uuid": args["schematic_uuid"],
+        }
+        if any(value.get(key) != expected for key, expected in identities.items()):
+            raise ToolError("Mounting-hole capture identities do not match the requested target.")
+        source_digest = value.get("source_document_sha256")
+        footprint_digest = value.get("footprint_source_sha256")
+        footprint_uuid = value.get("footprint_uuid")
+        action_digest = evidence.get("script_sha256") if isinstance(evidence, dict) else None
+        features = value.get("mechanical_features")
+        expected_refs = ["MH1", "MH2", "MH3", "MH4"]
+        if (value.get("units") != "mil" or not isinstance(source_digest, str) or
+                not re.fullmatch(r"[0-9a-f]{64}", source_digest) or
+                not isinstance(footprint_uuid, str) or not re.fullmatch(r"[0-9a-f]{8,64}", footprint_uuid) or
+                not isinstance(footprint_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", footprint_digest) or
+                not isinstance(action_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", action_digest) or
+                not isinstance(features, list) or [row.get("designator") for row in features
+                    if isinstance(row, dict)] != expected_refs or len(features) != len(expected_refs) or
+                value.get("coordinate_semantics") != "observed_current_native_pad_centers" or
+                value.get("source_positions_compared") is not False or
+                value.get("component_pose_data_returned") is not False or
+                value.get("ordinary_component_positions_read") is not False or
+                value.get("route_geometry_read") is not False):
+            raise ToolError("Mounting-hole capture did not satisfy its bounded geometry contract.")
+        component_ids = set()
+        pad_ids = set()
+        for feature in features:
+            hole = feature.get("hole")
+            identities_valid = all(isinstance(feature.get(key), str) and feature[key]
+                                   for key in ("component_primitive_id", "pad_primitive_id"))
+            if (not identities_valid or feature["component_primitive_id"] in component_ids or
+                    feature["pad_primitive_id"] in pad_ids or
+                    not isinstance(feature.get("x"), (int, float)) or isinstance(feature.get("x"), bool) or
+                    not math.isfinite(feature["x"]) or not isinstance(feature.get("y"), (int, float)) or
+                    isinstance(feature.get("y"), bool) or not math.isfinite(feature["y"]) or
+                    feature.get("units") != "mil" or feature.get("hole_units") != "mil" or
+                    not isinstance(hole, list) or len(hole) != 3 or hole[0] != "ROUND" or
+                    any(type(item) not in {int, float} or not math.isfinite(item) or item <= 0 for item in hole[1:]) or
+                    feature.get("api_hole_getter_scale_to_native") not in {1, 10} or
+                    type(feature.get("layer")) is not int or feature["layer"] < 0 or
+                    feature.get("pad_number") != "" or
+                    feature.get("metallization") is not False):
+                raise ToolError("A mounting-hole coordinate or NPTH attribute is invalid.")
+            component_ids.add(feature["component_primitive_id"])
+            pad_ids.add(feature["pad_primitive_id"])
+        receipt = {
+            "format": "PCB target mounting-hole capture receipt v1",
+            **identities,
+            "source_document_sha256": source_digest,
+            "footprint_uuid": footprint_uuid,
+            "footprint_library_uuid": value.get("footprint_library_uuid"),
+            "footprint_source_sha256": footprint_digest,
+            "action_script_sha256": action_digest,
+            "units": "mil",
+            "coordinate_semantics": value["coordinate_semantics"],
+            "source_positions_compared": False,
+            "mechanical_features": features,
+            "limitation": value.get("limitation"),
+        }
+        raw = json.dumps(receipt, ensure_ascii=False, sort_keys=True,
+                         separators=(",", ":"), allow_nan=False).encode("utf-8")
+        receipt_digest = hashlib.sha256(raw).hexdigest()
+        root = self.root.resolve()
+        local = self.root / "local"
+        directory = local / "eda-runtime"
+        for node in (local, directory):
+            if self._is_link(node) or not node.resolve().is_relative_to(root):
+                raise ToolError("Mounting-hole evidence paths must remain under the ignored local directory.")
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / f"{args['pcb_uuid']}.{source_digest[:16]}.{receipt_digest}.mounting-holes.json"
+        if self._is_link(path) or not path.resolve().is_relative_to(root):
+            raise ToolError("Mounting-hole receipt path is invalid.")
+        if path.exists():
+            if path.read_bytes() != raw or hashlib.sha256(path.read_bytes()).hexdigest() != receipt_digest:
+                raise ToolError("Existing mounting-hole receipt failed its content hash.")
+        else:
+            temporary = directory / f".{uuid.uuid4().hex}.capture.tmp"
+            try:
+                with temporary.open("xb") as stream:
+                    stream.write(raw)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temporary, path)
+            except Exception:
+                temporary.unlink(missing_ok=True)
+                raise
+        value["receipt"] = {
+            "local_path": path.relative_to(root).as_posix(),
+            "bytes": len(raw),
+            "sha256": receipt_digest,
+        }
+        return result
 
     def _live(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         definition = next(t for t in _LIVE_TOOL_DEFS if t["name"] == name)
@@ -439,6 +1766,8 @@ class PcbMcpServer:
                 raise ToolError(f"{key} must be boolean.")
             elif prop["type"] == "integer" and (type(value) is not int or not prop["minimum"] <= value <= prop["maximum"]):
                 raise ToolError(f"{key} is outside its integer bounds.")
+            elif prop["type"]=="array":
+                _validate_live_array_items(value,prop,key)
         client = self._eda()
         if name == "pcb_eda_status":
             return client.probe()
@@ -456,21 +1785,351 @@ class PcbMcpServer:
                 return {"environment": env, "project": {"status": "not_attempted"}}
             project = client.invoke_script("inspect_project", args["session_id"], action_args, **options)
             return {"environment": env, "project": project}
+        if name=="pcb_eda_import_diagnostics":
+            if options.get("backend")=="bridge":
+                raise ToolError("Import diagnostic capture requires the official native CLI session.")
+            project=client.invoke_script("inspect_project",args["session_id"],
+                {"expected_project_uuid":args["expected_project_uuid"]},backend="cli",timeout_seconds=30)
+            project_value=project.get("value") if isinstance(project,dict) else None
+            project_identity=project_value.get("project") if isinstance(project_value,dict) else None
+            if (not isinstance(project_value,dict) or project_value.get("ok") is not True or
+                    not isinstance(project_identity,dict) or
+                    project_identity.get("uuid")!=args["expected_project_uuid"]):
+                return {"status":"target_mismatch","read_only":True,
+                    "expected_project_uuid":args["expected_project_uuid"],
+                    "project_inspection_status":project.get("status") if isinstance(project,dict) else "invalid"}
+            return client.invoke_script("inspect_import_diagnostics",args["session_id"],{},
+                backend="cli",timeout_seconds=45)
         if name == "pcb_eda_ratlines":
             if action_args.get("expected_document_uuid")!=action_args.get("pcb_uuid"):
                 raise ToolError("Ratline inspection requires the focused document UUID to equal pcb_uuid.")
             return client.invoke_script("inspect_ratlines",args["session_id"],action_args,**options)
+        if name == "pcb_eda_inspect_copper":
+            if action_args.get("expected_document_uuid")!=action_args.get("pcb_uuid"):
+                raise ToolError("Copper inspection requires the focused document UUID to equal pcb_uuid.")
+            return client.invoke_script("inspect_copper",args["session_id"],action_args,**options)
+        if name=="pcb_eda_component_physical_pads":
+            if action_args.get("expected_document_uuid")!=action_args.get("pcb_uuid"):
+                raise ToolError("Physical-pad semantic inspection requires the focused document UUID to equal pcb_uuid.")
+            return client.invoke_script("inspect_component_physical_pads",args["session_id"],action_args,**options)
+        if name=="pcb_eda_capture_target_mounting_holes":
+            if options.get("backend")=="bridge":
+                raise ToolError("Mechanical hole capture requires the official native CLI session.")
+            identities=(args["expected_project_uuid"],args["expected_document_uuid"],
+                        args["pcb_uuid"],args["schematic_uuid"])
+            if (any(not re.fullmatch(r"[0-9a-f]{8,64}",value,re.IGNORECASE) for value in identities) or
+                    args["expected_document_uuid"]!=args["pcb_uuid"]):
+                raise ToolError("Mechanical hole capture requires exact project, focused PCB and schematic UUIDs.")
+            result=client.invoke_script("capture_target_mounting_holes",args["session_id"],action_args,
+                                        backend="cli",timeout_seconds=90)
+            value=result.get("value") if isinstance(result,dict) else None
+            if result.get("status") in {"observed","ok"} and isinstance(value,dict) and value.get("ok") is True:
+                return self._save_mounting_hole_capture(args,result)
+            return result
         if name == "pcb_eda_open_pcb":
             if options.get("backend")=="bridge":raise ToolError("Opening a PCB tab requires the official native CLI session.")
             return client.invoke_script("open_project_pcb",args["session_id"],action_args,backend="cli")
+        if name=="pcb_eda_probe_device_package":
+            if options.get("backend")=="bridge":
+                raise ToolError("Device package probing requires the official native CLI session.")
+            identities=(args.get("expected_project_uuid"),args.get("expected_document_uuid"),
+                        args.get("pcb_uuid"),args.get("device_uuid"))
+            if (any(not isinstance(value,str) or not re.fullmatch(r"[0-9a-f]{8,64}",value,re.IGNORECASE)
+                    for value in identities) or args["expected_document_uuid"]!=args["pcb_uuid"]):
+                raise ToolError("Device package probing requires exact project, focused PCB, and Device UUIDs.")
+            return self._probe_device_package(client,args)
+        if name=="pcb_eda_search_device_library_exact_names":
+            if options.get("backend")=="bridge":
+                raise ToolError("Device library search requires the official native CLI session.")
+            return client.invoke_script("search_device_library_exact_names",args["session_id"],action_args,backend="cli",timeout_seconds=120)
         if name == "pcb_eda_open_schematic_page":
             if options.get("backend")=="bridge":raise ToolError("Opening a schematic page requires the official native CLI session.")
             return client.invoke_script("open_project_schematic_page",args["session_id"],action_args,backend="cli")
+        if name == "pcb_eda_capture_g0":
+            if options.get("backend")=="bridge":
+                raise ToolError("G0 component/pad snapshots require the official native CLI session.")
+            return self._capture_g0(client,args)
         action = "export_connectivity" if name == "pcb_eda_connectivity" else "inspect_drc"
         artifact=self._netlist_export_path() if action=="export_connectivity" else None
         if artifact is not None:action_args["artifact_path"]=str(artifact)
         result = client.invoke_script(action, args["session_id"], action_args, **options)
+        export_value=result.get("value") if isinstance(result.get("value"),dict) else {}
+        missing_native_artifact=(
+            result.get("status")=="rejected" and
+            export_value.get("reason")=="Native netlist file save was not confirmed."
+        ) or (
+            result.get("status")=="observed" and export_value.get("ok") is True and
+            artifact is not None and not artifact.is_file()
+        )
+        if action=="export_connectivity" and missing_native_artifact:
+            fallback=client.invoke_script("capture_native_netlist",args["session_id"],
+                {key:action_args[key] for key in ("expected_project_uuid","expected_document_uuid","pcb_uuid")},**options)
+            return self._save_native_netlist_transfer(fallback)
         return self._save_netlist(result,artifact) if action == "export_connectivity" else result
+
+    def _save_native_netlist_transfer(self,result:dict[str,Any])->dict[str,Any]:
+        import base64
+        value=result.get("value")
+        if result.get("status")!="observed" or not isinstance(value,dict) or value.get("ok") is not True:
+            return result
+        native=value.get("native_netlist")
+        if not isinstance(native,dict):raise ToolError("EDA native-netlist byte receipt is incomplete.")
+        raw_text=native.get("bytes_base64")
+        if not isinstance(raw_text,str) or len(raw_text)>6*1024*1024:
+            raise ToolError("EDA native-netlist byte transfer is absent or exceeds the local limit.")
+        try:raw=base64.b64decode(raw_text,validate=True)
+        except (ValueError,base64.binascii.Error) as exc:raise ToolError("EDA native-netlist byte transfer is malformed.") from exc
+        digest=hashlib.sha256(raw).hexdigest()
+        if (len(raw)!=native.get("bytes") or digest!=native.get("sha256") or
+                native.get("format")!="JLCEDA" or not 0<len(raw)<=4*1024*1024):
+            raise ToolError("EDA native-netlist bytes failed exact size/SHA-256 verification.")
+        directory=self.root/"local"/"eda-snapshots"
+        for node in (self.root/"local",directory):
+            if self._is_link(node) or not node.resolve().is_relative_to(self.root):
+                raise ToolError("Local evidence paths must not contain links or junctions.")
+        directory.mkdir(parents=True,exist_ok=True)
+        target=directory/(digest+".netlist")
+        if target.exists():
+            if self._is_link(target) or hashlib.sha256(target.read_bytes()).hexdigest()!=digest:
+                raise ToolError("Existing content-addressed native netlist failed its hash check.")
+        else:target.write_bytes(raw)
+        action_script_sha256=(result.get("evidence") or {}).get("script_sha256")
+        receipt=self._netlist_capture_receipt(value,native,digest,len(raw),action_script_sha256)
+        if receipt is None:
+            raise ToolError("Native netlist byte transfer did not contain a complete identity-bound capture receipt.")
+        receipt_path,receipt_digest=self._save_netlist_capture_receipt(receipt,digest)
+        summary={key:value.get(key) for key in ("ok","status","kind","project_uuid","document_uuid","pcb_uuid",
+            "schematic_uuid","units","captured_at_utc","editor_version","source_document_sha256")}
+        summary["native_netlist"]={**receipt["native_netlist"],"local_path":target.relative_to(self.root).as_posix(),
+            "capture_receipt":{"sha256":receipt_digest,
+            "local_path":receipt_path.relative_to(self.root).as_posix()},"comparison_performed":False}
+        return dict(result,value=summary)
+
+    def _probe_device_package(self,client,args:dict[str,Any])->dict[str,Any]:
+        identifiers=(args.get("expected_project_uuid"),args.get("expected_document_uuid"),
+                    args.get("pcb_uuid"),args.get("device_uuid"))
+        if any(not isinstance(value,str) or not re.fullmatch(r"[0-9a-f]{8,64}",value,re.IGNORECASE)
+               for value in identifiers) or args["expected_document_uuid"]!=args["pcb_uuid"]:
+            raise ToolError("Device package probing requires exact project, focused PCB, and Device UUIDs.")
+        directory=self.root/"local"/"eda-snapshots"/"device-package-probes"
+        for node in (self.root/"local",self.root/"local"/"eda-snapshots",directory):
+            if self._is_link(node) or not node.resolve().is_relative_to(self.root):
+                raise ToolError("Device package evidence paths must remain below the ignored local directory.")
+        directory.mkdir(parents=True,exist_ok=True)
+        result=client.invoke_script("probe_device_package_by_uuid",args["session_id"],{
+            "expected_project_uuid":args["expected_project_uuid"],
+            "expected_document_uuid":args["expected_document_uuid"],
+            "pcb_uuid":args["pcb_uuid"],"device_uuid":args["device_uuid"]},
+            backend="cli",timeout_seconds=60)
+        value=result.get("value") if isinstance(result,dict) else None
+        if result.get("status")!="observed" or not isinstance(value,dict) or value.get("ok") is not True:
+            return result
+        artifact=value.get("artifact")
+        summary={key:item for key,item in value.items() if key!="artifact"}
+        if not isinstance(artifact,dict):return dict(result,value=summary)
+        encoded=artifact.get("bytes_base64")
+        if (not isinstance(encoded,str) or len(encoded)>4*1024*1024 or
+                not isinstance(artifact.get("sha256"),str) or
+                not re.fullmatch(r"[0-9a-f]{64}",artifact["sha256"]) or
+                type(artifact.get("bytes")) is not int or not 0<artifact["bytes"]<=3*1024*1024 or
+                artifact.get("file_type")!="elibz2" or artifact.get("device_uuid")!=args["device_uuid"]):
+            raise ToolError("Native Device package metadata did not match the bounded exact target.")
+        try:raw=base64.b64decode(encoded,validate=True)
+        except (ValueError,base64.binascii.Error) as exc:raise ToolError("Native Device package was not valid base64.") from exc
+        if len(raw)!=artifact["bytes"] or hashlib.sha256(raw).hexdigest()!=artifact["sha256"]:
+            raise ToolError("Native Device package failed its byte count or SHA-256 check.")
+        target=directory/f"{artifact['sha256']}.elibz2"
+        receipt=directory/f"{artifact['sha256']}.receipt.json"
+        for path in (target,receipt):
+            if self._is_link(path) or not path.resolve().is_relative_to(self.root):
+                raise ToolError("Device package artifact path is invalid.")
+        if target.exists():
+            if not target.is_file() or target.stat().st_size!=len(raw) or hashlib.sha256(target.read_bytes()).hexdigest()!=artifact["sha256"]:
+                raise ToolError("Existing content-addressed Device package differs from the exact native bytes.")
+        else:
+            try:
+                with target.open("xb") as stream:stream.write(raw)
+            except FileExistsError:
+                if not target.is_file() or hashlib.sha256(target.read_bytes()).hexdigest()!=artifact["sha256"]:
+                    raise ToolError("Concurrent Device package artifact differs from the verified native bytes.")
+        evidence={"format":"JLCEDA exact Device package probe receipt v1",
+            "project_uuid":args["expected_project_uuid"],"pcb_uuid":args["pcb_uuid"],
+            "device_uuid":args["device_uuid"],"file_type":"elibz2","bytes":len(raw),
+            "sha256":artifact["sha256"],"local_path":target.relative_to(self.root).as_posix(),
+            "action_script_sha256":(result.get("evidence") or {}).get("script_sha256"),
+            "library_uuid_candidates":value.get("library_uuid_candidates"),"lookups":value.get("lookups"),
+            "captured_at_utc":value.get("captured_at_utc"),
+            "limitation":"The package bytes are hash-verified. This receipt does not establish the Device pin-to-Footprint-Pad map or component binding.",
+        }
+        canonical=json.dumps(evidence,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode("utf-8")
+        if receipt.exists():
+            existing=json.loads(receipt.read_text(encoding="utf-8"))
+            if existing!=evidence:raise ToolError("Existing Device package receipt differs from the native readback.")
+        else:
+            with receipt.open("xb") as stream:stream.write(canonical)
+        summary["artifact"]={"device_uuid":args["device_uuid"],"file_type":"elibz2","bytes":len(raw),
+            "sha256":artifact["sha256"],"local_path":target.relative_to(self.root).as_posix(),
+            "receipt_path":receipt.relative_to(self.root).as_posix(),"file_name":artifact.get("file_name")}
+        return dict(result,value=summary)
+
+    def _capture_g0(self,client,args:dict[str,Any])->dict[str,Any]:
+        session=args["session_id"];project=args["expected_project_uuid"];pcb=args["pcb_uuid"]
+        board=args["board_name"];schematic=args["schematic_uuid"];page=args["page_uuid"]
+        local=self.root/"local";base=local/"g0"/"runs"
+        for node in (local,local/"g0",base):
+            if self._is_link(node) or not node.resolve().is_relative_to(self.root):
+                raise ToolError("G0 evidence paths must remain inside the ignored local directory.")
+        base.mkdir(parents=True,exist_ok=True)
+        run_id=uuid.uuid4().hex;run_dir=base/run_id
+        if run_dir.exists() or self._is_link(run_dir):raise ToolError("G0 capture directory is not fresh.")
+        run_dir.mkdir()
+        stages=[]
+        def invoke(stage,action,target_args,*,timeout=90):
+            result=client.invoke_script(action,session,target_args,backend="cli",timeout_seconds=timeout)
+            value=result.get("value") if isinstance(result.get("value"),dict) else {}
+            stages.append({"stage":stage,"action":action,"status":result.get("status"),
+                "business_status":result.get("business_status"),"ok":value.get("ok"),
+                "result_status":value.get("status"),"reason":value.get("reason"),
+                "action_script_sha256":(result.get("evidence") or {}).get("script_sha256")})
+            return result,value
+        def require(result,value,stage):
+            if result.get("status") not in {"observed","ok"} or value.get("ok") is not True:
+                receipt={"format":"PCB G0 live capture receipt v1","run_id":run_id,"status":"incomplete",
+                    "failed_stage":stage,"project_uuid":project,"pcb_uuid":pcb,"stages":stages,
+                    "failure":{"status":result.get("status"),"value":value}}
+                self._write_g0_receipt(run_dir,receipt)
+                return False
+            return True
+        def persist_json(name,payload,max_bytes=6*1024*1024):
+            raw=json.dumps(payload,ensure_ascii=False,separators=(",",":")).encode("utf-8")
+            if not 0<len(raw)<=max_bytes:raise ToolError(f"G0 {name} snapshot is empty or exceeds its size limit.")
+            digest=hashlib.sha256(raw).hexdigest();path=run_dir/(name+".json")
+            if path.exists():raise ToolError("G0 capture artifact destination already exists.")
+            path.write_bytes(raw)
+            return {"path":path.relative_to(self.root).as_posix(),"bytes":len(raw),"sha256":digest}
+        r,v=invoke("open_exact_pcb","open_project_pcb",{"expected_project_uuid":project,"pcb_uuid":pcb},timeout=60)
+        if not require(r,v,"open_exact_pcb"):return {"status":"incomplete","run_id":run_id,"failed_stage":"open_exact_pcb","receipt_path":(run_dir/"receipt.json").relative_to(self.root).as_posix()}
+        model_result,model_value=invoke("capture_live_pcb_model","capture_pcb_live_model",
+            {"expected_project_uuid":project,"expected_document_uuid":pcb,"pcb_uuid":pcb})
+        if not require(model_result,model_value,"capture_live_pcb_model"):return {"status":"incomplete","run_id":run_id,"failed_stage":"capture_live_pcb_model","receipt_path":(run_dir/"receipt.json").relative_to(self.root).as_posix()}
+        model=model_value.get("snapshot")
+        if not isinstance(model,dict) or model_value.get("snapshot_bytes") is None:
+            raise ToolError("G0 PCB model capture did not contain its complete snapshot.")
+        model_receipt=persist_json("live-pcb-model",model)
+        pcb_net_result,pcb_net_value=invoke("capture_pcb_native_netlist","capture_native_netlist",
+            {"expected_project_uuid":project,"expected_document_uuid":pcb,"pcb_uuid":pcb})
+        if not require(pcb_net_result,pcb_net_value,"capture_pcb_native_netlist"):return {"status":"incomplete","run_id":run_id,"failed_stage":"capture_pcb_native_netlist","receipt_path":(run_dir/"receipt.json").relative_to(self.root).as_posix()}
+        if pcb_net_value.get("kind")!="pcb":raise ToolError("G0 PCB netlist receipt returned the wrong document kind.")
+        pcb_net_receipt=self._save_g0_netlist(run_dir,"pcb-native-netlist",pcb_net_value,pcb_net_result)
+        unique_pairs=[]
+        for component in model.get("components",[]):
+            device=component.get("device") or {};footprint=component.get("footprint") or {}
+            device_uuid=device.get("uuid");device_uuid=device_uuid.get("uuid") if isinstance(device_uuid,dict) else device_uuid
+            footprint_uuid=footprint.get("uuid") if isinstance(footprint,dict) else None
+            pair={"device_uuid":device_uuid,"footprint_uuid":footprint_uuid}
+            if device_uuid and footprint_uuid and pair not in unique_pairs:unique_pairs.append(pair)
+        if unique_pairs:
+            bindings_result,bindings_value=invoke("verify_exact_device_footprint_pairs","verify_component_library_bindings",
+                {"expected_project_uuid":project,"expected_document_uuid":pcb,"pcb_uuid":pcb,"pairs":unique_pairs})
+            if not require(bindings_result,bindings_value,"verify_exact_device_footprint_pairs"):
+                return {"status":"incomplete","run_id":run_id,"failed_stage":"verify_exact_device_footprint_pairs",
+                    "receipt_path":(run_dir/"receipt.json").relative_to(self.root).as_posix()}
+            bindings=bindings_value.get("resolved_pairs")
+            if not isinstance(bindings,list):raise ToolError("Exact Device/Footprint binding readback is incomplete.")
+        else:
+            bindings=[]
+            stages.append({"stage":"verify_exact_device_footprint_pairs","action":"verify_component_library_bindings",
+                "status":"not_applicable","business_status":"incomplete","ok":False,
+                "result_status":"no_components","reason":"The exact PCB model has no component Device/Footprint pairs to verify.",
+                "action_script_sha256":None})
+        bindings_receipt=persist_json("library-bindings",bindings)
+        page_result,page_value=invoke("open_exact_schematic_page","open_project_schematic_page",
+            {"expected_project_uuid":project,"board_name":board,"pcb_uuid":pcb,"schematic_uuid":schematic,"page_uuid":page},timeout=60)
+        if not require(page_result,page_value,"open_exact_schematic_page"):return {"status":"incomplete","run_id":run_id,"failed_stage":"open_exact_schematic_page","receipt_path":(run_dir/"receipt.json").relative_to(self.root).as_posix()}
+        pins_result,pins_value=invoke("capture_live_schematic_pins","capture_schematic_live_pins",
+            {"expected_project_uuid":project,"expected_document_uuid":page,"pcb_uuid":pcb,"board_name":board,"schematic_uuid":schematic,"page_uuid":page})
+        if not require(pins_result,pins_value,"capture_live_schematic_pins"):return {"status":"incomplete","run_id":run_id,"failed_stage":"capture_live_schematic_pins","receipt_path":(run_dir/"receipt.json").relative_to(self.root).as_posix()}
+        pins_receipt=persist_json("live-schematic-pins",pins_value)
+        sch_net_result,sch_net_value=invoke("capture_schematic_native_netlist","capture_native_netlist",
+            {"expected_project_uuid":project,"expected_document_uuid":page,"pcb_uuid":pcb})
+        if not require(sch_net_result,sch_net_value,"capture_schematic_native_netlist"):return {"status":"incomplete","run_id":run_id,"failed_stage":"capture_schematic_native_netlist","receipt_path":(run_dir/"receipt.json").relative_to(self.root).as_posix()}
+        if sch_net_value.get("kind")!="schematic":raise ToolError("G0 schematic netlist receipt returned the wrong document kind.")
+        sch_net_receipt=self._save_g0_netlist(run_dir,"schematic-native-netlist",sch_net_value,sch_net_result)
+        restore_result,restore_value=invoke("restore_exact_pcb_focus","open_project_pcb",
+            {"expected_project_uuid":project,"pcb_uuid":pcb},timeout=60)
+        if not require(restore_result,restore_value,"restore_exact_pcb_focus"):return {"status":"incomplete","run_id":run_id,"failed_stage":"restore_exact_pcb_focus","receipt_path":(run_dir/"receipt.json").relative_to(self.root).as_posix()}
+        schematic_netlist=json.loads(Path(self.root/sch_net_receipt["path"]).read_text(encoding="utf-8"))
+        pcb_netlist=json.loads(Path(self.root/pcb_net_receipt["path"]).read_text(encoding="utf-8"))
+        schematic_pins=pins_value.get("pins")
+        components=[]
+        for component in model.get("components",[]):
+            device=component.get("device") or {};footprint=component.get("footprint") or {}
+            device_uuid=device.get("uuid");device_uuid=device_uuid.get("uuid") if isinstance(device_uuid,dict) else device_uuid
+            components.append({**component,"device_uuid":device_uuid,
+                "footprint_uuid":footprint.get("uuid") if isinstance(footprint,dict) else None})
+        component_by_id={item.get("primitive_id"):item for item in components}
+        pads=[]
+        for pad in model.get("pads",[]):
+            row=dict(pad)
+            parent=component_by_id.get(row.get("component_id")) if row.get("component_id") is not None else None
+            if parent:row["designator"]=parent.get("designator")
+            pads.append(row)
+        comparator=_load_module("pcb_schematic_pcb_compare",self.root/"tools"/"schematic_pcb_compare.py")
+        comparison=comparator.compare_native_connectivity(schematic_netlist,pcb_netlist,components,pads,schematic_pins,bindings)
+        comparison.update({"project_uuid":project,"board_name":board,"pcb_uuid":pcb,"schematic_uuid":schematic,"page_uuid":page})
+        comparison_receipt=persist_json("comparison",comparison)
+        receipt={"format":"PCB G0 live capture receipt v1","run_id":run_id,"status":"comparison_complete",
+            "project_uuid":project,"board_name":board,"pcb_uuid":pcb,"schematic_uuid":schematic,"page_uuid":page,
+            "editor_version":model_value.get("editor_version"),"comparison_status":comparison.get("status"),
+            "counts":comparison.get("counts"),"device_library_pin_to_pad_mapping":"unknown",
+            "artifacts":{"pcb_model":model_receipt,"pcb_native_netlist":pcb_net_receipt,
+                "schematic_pins":pins_receipt,"schematic_native_netlist":sch_net_receipt,
+                "library_bindings":bindings_receipt,"comparison":comparison_receipt},
+            "actions":stages,"limitations":["Pin-to-pad library mapping is not decoded by these native declaration comparisons.",
+                "Independent project close/reopen, copper connectivity, DRC, manufacturing and functional verification are separate gates."]}
+        receipt_info=self._write_g0_receipt(run_dir,receipt)
+        return {"status":"observed","run_id":run_id,"comparison_status":comparison.get("status"),
+            "g0_acceptance_status":"not_pass","counts":comparison.get("counts"),
+            "difference_counts":{"missing_components":len(comparison.get("missing_components",[])),
+                "extra_components":len(comparison.get("extra_components",[])),
+                "missing_pads":len(comparison.get("missing_pads",[])),
+                "extra_pads":len(comparison.get("extra_pads",[])),
+                "unexplained_extra_pads":len(comparison.get("unexplained_extra_pads",[])),
+                "net_mismatches":len(comparison.get("net_mismatches",[])),
+                "unexplained_nc":len(comparison.get("unexplained_nc",[])),
+                "footprint_binding_anomalies":len(comparison.get("footprint_binding_anomalies",[])),
+                "native_netlist_physical_pad_mismatches":len(comparison.get("native_netlist_physical_pad_mismatches",[])),
+                "diagnostics":len(comparison.get("diagnostics",[]))},
+            "device_library_pin_to_pad_mapping":"unknown","receipt":receipt_info}
+
+    def _save_g0_netlist(self,run_dir:Path,name:str,value:dict[str,Any],result:dict[str,Any])->dict[str,Any]:
+        import base64
+        native=value.get("native_netlist")
+        if not isinstance(native,dict) or native.get("format")!="JLCEDA":raise ToolError("G0 native netlist metadata is incomplete.")
+        encoded=native.get("bytes_base64")
+        if not isinstance(encoded,str) or len(encoded)>6*1024*1024:raise ToolError("G0 native netlist transfer is absent or over limit.")
+        try:raw=base64.b64decode(encoded,validate=True)
+        except (ValueError,base64.binascii.Error) as exc:raise ToolError("G0 native netlist transfer is malformed.") from exc
+        digest=hashlib.sha256(raw).hexdigest()
+        if len(raw)!=native.get("bytes") or digest!=native.get("sha256") or not 0<len(raw)<=4*1024*1024:
+            raise ToolError("G0 native netlist transfer failed exact size/SHA-256 verification.")
+        root=self.root/"local"/"eda-snapshots"
+        for node in (self.root/"local",root):
+            if self._is_link(node) or not node.resolve().is_relative_to(self.root):raise ToolError("G0 netlist evidence path contains a link.")
+        root.mkdir(parents=True,exist_ok=True);path=root/(digest+".netlist")
+        if path.exists():
+            if self._is_link(path) or hashlib.sha256(path.read_bytes()).hexdigest()!=digest:raise ToolError("Existing G0 netlist digest differs.")
+        else:path.write_bytes(raw)
+        return {"path":path.relative_to(self.root).as_posix(),"bytes":len(raw),"sha256":digest,
+            "kind":value.get("kind"),"source_document_sha256":value.get("source_document_sha256"),
+            "action_script_sha256":(result.get("evidence") or {}).get("script_sha256")}
+
+    @staticmethod
+    def _write_g0_receipt(directory:Path,receipt:dict[str,Any])->dict[str,Any]:
+        path=directory/"receipt.json"
+        raw=(json.dumps(receipt,ensure_ascii=False,sort_keys=True,indent=2)+"\n").encode("utf-8")
+        path.write_bytes(raw)
+        return {"local_path":path.as_posix(),"bytes":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
 
     def _search(self, args: dict[str, Any]) -> dict[str, Any]:
         query, limit = _query_and_limit(args, query_required=True, default_limit=6, max_limit=MAX_SEARCH_RESULTS)
@@ -961,6 +2620,12 @@ class PcbMcpServer:
             result = self._query_board(args)
         elif name in {tool["name"] for tool in _LIVE_TOOL_DEFS}:
             result = self._live(name, args)
+        elif name in {tool["name"] for tool in _IR_TOOL_DEFS}:
+            result = self._pcb_ir(name, args)
+        elif name == "pcb_placement_candidate_preflight":
+            result = self._placement_candidate_preflight(args)
+        elif name == "pcb_placement_run":
+            result = self._placement(args)
         elif name in {tool["name"] for tool in _DRAWING_TOOL_DEFS}:
             result = self._drawing(name,args)
         else:
@@ -992,7 +2657,7 @@ class PcbMcpServer:
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
-                    "PCB research, archive inspection and fixed EDA observations. Explicit session and UUID targets "
+                    "PCB research, archive inspection, PCB-IR/rule validation and fixed EDA observations. Explicit session and UUID targets "
                     "are required for canvas reads. DRC run=true intentionally recomputes native analysis; cached "
                     "results never pass. Finite design edits require a registered native copy and preview plan. "
                     "No arbitrary code or electrical pass certification. "

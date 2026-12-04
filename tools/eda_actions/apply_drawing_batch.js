@@ -1,6 +1,76 @@
-// A reviewed plan applies at most 20 placements / net lines / through vias / one board outline.
-let groupId = null, committed = false, baseline = null, stage="preflight";
+// A reviewed drawing plan applies at most 20 operations. A separately verified full-placement candidate may use one group of up to 64 component placements.
+let groupId = null, committed = false, baseline = null, stage="preflight", placementDiagnostics=null,padTransformDiagnostic=null;
+const finite = v => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1000000;
 const close = (x,y) => Number.isFinite(x) && Number.isFinite(y) && Math.abs(x-y) <= 0.00001;
+const closePhysicalPad = (x,y) => Number.isFinite(x) && Number.isFinite(y) && Math.abs(x-y) <= 0.15;
+const padNumberKey = value => value == null || value === "" ? null : String(value);
+const padNumberCounts = pads => {
+  const counts = new Map();
+  for (const pad of pads) {
+    const key = JSON.stringify(padNumberKey(pad?.number));
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+};
+const samePadNumberInventory = (expected, actual) => {
+  const expectedCounts = padNumberCounts(expected), actualCounts = padNumberCounts(actual);
+  return expectedCounts.size === actualCounts.size &&
+    [...expectedCounts].every(([key,count]) => actualCounts.get(key) === count);
+};
+const nativePadShapeSignature = value => {
+  if(!Array.isArray(value)||![3,4].includes(value.length)||
+      !value.slice(1,3).every(finite)||value[1]<=0||value[2]<=0)return null;
+  const [kind,width,height]=value;
+  if(value.length===4&&(kind!=='RECT'||value[3]!==0))return null;
+  const shape=kind==='ELLIPSE'&&Math.abs(width-height)<=1e-6?'ROUND':kind;
+  return {shape,size:[width,height].sort((a,b)=>a-b)};
+};
+const padGeometryMatches = (expected, actual, tolerance=0.15) => {
+  if(!expected||Object.keys(expected).sort().join(',')!==
+      'hole_diameter_mil,metallization,shape,size_mil'||
+      !['RECT','ROUND','OVAL'].includes(expected.shape)||!Array.isArray(expected.size_mil)||
+      expected.size_mil.length!==2||!expected.size_mil.every(finite)||
+      expected.size_mil.some(value=>value<=0)||typeof expected.metallization!=='boolean')return false;
+  const signature=nativePadShapeSignature(actual?.pad_shape);
+  if(!signature||signature.shape!==expected.shape||typeof actual?.metallization!=='boolean'||
+      expected.size_mil.map(Number).sort((a,b)=>a-b)
+        .some((size,index)=>Math.abs(size-signature.size[index])>tolerance))return false;
+  if(expected.hole_diameter_mil===null)return actual?.hole===null;
+  if(actual.metallization!==expected.metallization||!finite(expected.hole_diameter_mil)||
+      expected.hole_diameter_mil<=0||!Array.isArray(actual?.hole))return false;
+  let conservativeHoleSize=null;
+  if(actual.hole.length===2&&['ROUND','CIRCLE'].includes(actual.hole[0])&&finite(actual.hole[1])&&actual.hole[1]>0)
+    conservativeHoleSize=actual.hole[1];
+  else if(actual.hole.length===3&&actual.hole[0]==='OVAL'&&actual.hole.slice(1).every(finite)&&actual.hole.slice(1).every(value=>value>0))
+    conservativeHoleSize=Math.max(actual.hole[1],actual.hole[2]);
+  return conservativeHoleSize!==null&&Math.abs(conservativeHoleSize-expected.hole_diameter_mil)<=tolerance;
+};
+const sameNativePadGeometry = (left,right) => left.metallization===right.metallization &&
+  JSON.stringify(left.pad_shape)===JSON.stringify(right.pad_shape) && JSON.stringify(left.hole)===JSON.stringify(right.hole);
+const padPositionsMatch = (expected, actual, tolerance=0.15) => {
+  if(!Array.isArray(expected)||!Array.isArray(actual)||expected.length!==actual.length)return false;
+  const actualById=new Map();
+  for(const pad of actual){
+    if(!pad||typeof pad.id!=='string'||!pad.id||actualById.has(pad.id))return false;
+    actualById.set(pad.id,pad);
+  }
+  const expectedIds=new Set();
+  for(const row of expected){
+    if(!row||Object.keys(row).sort().join(',')!==
+        'geometry,native_pad_id,number,source_pad_id,x,y'||
+        typeof row.source_pad_id!=='string'||!row.source_pad_id||
+        typeof row.native_pad_id!=='string'||!row.native_pad_id||expectedIds.has(row.native_pad_id)||
+        (row.number!==null&&typeof row.number!=='string')||!finite(row.x)||!finite(row.y))return false;
+    expectedIds.add(row.native_pad_id);
+    const pad=actualById.get(row.native_pad_id);
+    if(!pad||padNumberKey(row.number)!==padNumberKey(pad.number)||
+        !padGeometryMatches(row.geometry,pad)||!Number.isFinite(pad.x)||!Number.isFinite(pad.y)||
+        Math.hypot(pad.x-row.x,pad.y-row.y)>tolerance)return false;
+  }
+  return expectedIds.size===actualById.size;
+};
+const sameLibraryIdentity = (left,right) => (left?.uuid??null)===(right?.uuid??null) &&
+  (left?.libraryUuid??null)===(right?.libraryUuid??null);
 const polygonPoints = value => {
   let source;
   try {
@@ -52,32 +122,91 @@ const errorDetail = error => {
   try { return String(error).slice(0,240); } catch (_) { return "Unknown EDA error"; }
 };
 try {
-  if (!Array.isArray(a.operations) || a.operations.length < 1 || a.operations.length > 20)
-    return fail("rejected","Batch must contain 1..20 operations");
+  const placementProfile = a.operation_profile === "placement_candidate";
+  if (a.operation_profile !== undefined && !placementProfile)
+    return fail("rejected","Unsupported drawing operation profile");
+  if (placementProfile && !/^[0-9a-f]{20}$/.test(a.placement_candidate_id ?? ""))
+    return fail("rejected","Placement candidate identity is invalid");
+  if (placementProfile && (!Array.isArray(a.expected_component_ids) ||
+      a.expected_component_ids.some(id=>typeof id!=="string"||!/^[A-Za-z0-9_-]{1,128}$/.test(id)) ||
+      new Set(a.expected_component_ids).size!==a.expected_component_ids.length))
+    return fail("rejected","Placement candidate component identity list is invalid");
+  const maximumOperations = placementProfile ? 64 : 20;
+  if (!Array.isArray(a.operations) || a.operations.length < 1 || a.operations.length > maximumOperations)
+    return fail("rejected",`Batch must contain 1..${maximumOperations} operations`);
+  if (placementProfile && a.operations.some(operation => operation?.kind !== "place_on_layer"))
+    return fail("rejected","Placement-candidate groups may contain only place_on_layer operations");
   for (const m of ["beginCommandGroup","commitCommandGroup","rollbackCommandGroup"]) need("pcb_Document",m);
+  if (placementProfile) {
+    need("pcb_Document","save");
+    need("dmt_Project","getCurrentProjectInfo");
+    need("dmt_Project","waitForReady");
+    need("dmt_SelectControl","getCurrentDocumentInfo");
+  }
   baseline = await capture();
   if (baseline.source_sha256 !== a.expected_source_sha256)
     return fail("rejected","PCB changed since preview; prepare a new plan");
+  if (placementProfile && a.operations.length !== baseline.components.length)
+    return fail("rejected","Placement candidate must cover the complete exact PCB component inventory");
+  if (placementProfile && (a.expected_component_ids.length !== baseline.components.length ||
+      JSON.stringify([...a.expected_component_ids].sort()) !== JSON.stringify(baseline.components.map(component=>component.id).sort()) ||
+      JSON.stringify(a.operations.map(operation=>operation.component_id).sort()) !== JSON.stringify(a.expected_component_ids.slice().sort())))
+    return fail("rejected","Placement candidate operation IDs differ from the complete expected component inventory");
   const beforeComponents = new Map(baseline.components.map(c => [c.id,c]));
-  const finite = v => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1000000;
   const signal = id => baseline.layers.some(l => l.id === id && l.type === "SIGNAL" && [1,2].includes(l.layerStatus) && l.locked === false);
   const net = n => typeof n === "string" && n.length > 0 && baseline.nets.includes(n);
   const moved = new Set();
   const resolvedFootprints = new Map();
   let outlineCount = 0;
   for (const op of a.operations) {
-    if (op.kind === "move" || op.kind === "place") {
+    if (op.kind === "move" || op.kind === "place" || op.kind === "place_on_layer") {
       const c = beforeComponents.get(op.component_id);
       if (!c || c.locked !== false || moved.has(c.id) || !finite(op.x) || !finite(op.y))
         throw new Error("Invalid, duplicate or locked component placement");
-      if (!baseline.layers.some(l => l.id === c.layer &&
-          (["TOP","BOTTOM"].includes(l.type) || ([1,2].includes(l.id) && l.type === "SIGNAL")) &&
-          l.layerStatus !== 0 && l.locked === false))
+      const currentLayer = baseline.layers.find(l => l.id === c.layer);
+      if (!currentLayer ||
+          !( ["TOP","BOTTOM"].includes(currentLayer.type) ||
+             ([1,2].includes(currentLayer.id) && currentLayer.type === "SIGNAL")) ||
+          currentLayer.layerStatus === 0 || currentLayer.locked !== false)
         throw new Error("Placement requires an enabled, unlocked component side");
-      if (op.kind === "place" && (!finite(op.rotation) || op.rotation < 0 || op.rotation >= 360))
+      if ((op.kind === "place" || op.kind === "place_on_layer") &&
+          (!finite(op.rotation) || op.rotation < 0 || op.rotation >= 360))
         throw new Error("Placement rotation is outside 0..359.999 degrees");
+      if (op.kind === "place_on_layer") {
+        const destination=baseline.layers.find(layer=>layer.id===op.layer);
+        if(!Number.isInteger(op.layer)||![1,2].includes(op.layer)||!destination||
+            !["TOP","BOTTOM","SIGNAL"].includes(destination.type)||destination.layerStatus===0||destination.locked!==false)
+          throw new Error("Layer placement requires an enabled, unlocked top or bottom copper layer");
+        if(op.layer!==c.layer&&!placementProfile)
+          throw new Error("Side-changing placement requires source-bound physical Pad coordinates");
+        const region=a.constraints?.region;
+        if(!Array.isArray(region)||region.length!==4||!region.every(finite)||region[0]>=region[2]||region[1]>=region[3])
+          throw new Error("Layer placement requires the exact planned drawing region");
+        if (placementProfile) {
+          const rows=op.expected_pad_positions;
+          if(!Array.isArray(rows)||rows.length!==c.pads.length||
+              rows.some(row=>!row||Object.keys(row).sort().join(",")!=="geometry,native_pad_id,number,source_pad_id,x,y"||
+                typeof row.source_pad_id!=="string"||!row.source_pad_id||
+                typeof row.native_pad_id!=="string"||!row.native_pad_id||
+                (row.number!==null&&typeof row.number!=="string")||!finite(row.x)||!finite(row.y))||
+              new Set(rows.map(row=>row.source_pad_id)).size!==rows.length||
+              new Set(rows.map(row=>row.native_pad_id)).size!==rows.length)
+            throw new Error("Placement candidate requires exact source-derived geometry and coordinates for every physical Pad");
+          const baselinePads=new Map(c.pads.map(pad=>[pad.id,pad]));
+          if(baselinePads.size!==c.pads.length||rows.some(row=>{
+            const pad=baselinePads.get(row.native_pad_id);
+            return !pad||padNumberKey(row.number)!==padNumberKey(pad.number)||
+              !padGeometryMatches(row.geometry,pad);
+          }))
+            throw new Error("Source Footprint shape, size, hole, or plating differs from the observed native target Pad");
+          if(!samePadNumberInventory(rows,c.pads))
+            throw new Error("Source Footprint and native target Pad-number inventories differ");
+          if(rows.some(row=>row.x<region[0]||row.x>region[2]||row.y<region[1]||row.y>region[3]))
+            throw new Error("Source-derived physical Pad coordinate exceeds the target board region");
+        }
+      }
       moved.add(c.id); need("pcb_PrimitiveComponent","modify"); need("pcb_PrimitiveComponent","get");
-      if (op.kind === "place") need("sys_Math","rotate");
+      if (op.kind === "place" || op.kind === "place_on_layer") need("sys_Math","rotate");
     } else if (op.kind === "line") {
       if (!net(op.net) || !signal(op.layer) || ![op.x1,op.y1,op.x2,op.y2,op.width].every(finite) || op.width <= 0 || (op.x1 === op.x2 && op.y1 === op.y2))
         throw new Error("Invalid net/layer/line geometry");
@@ -154,6 +283,8 @@ try {
       resolvedFootprints.set(op.designator,footprint);
     } else throw new Error("Unsupported operation");
   }
+  if (placementProfile && moved.size !== baseline.components.length)
+    throw new Error("Placement candidate did not move every exact PCB component");
   // Recheck after all asynchronous preparation, before opening a write group.
   if (await hash(await source()) !== a.expected_source_sha256) throw new Error("Baseline drift");
   const group = await api.pcb_Document.beginCommandGroup(`PCB ${a.plan_id}`);
@@ -163,8 +294,10 @@ try {
   for (const op of a.operations) {
     stage=`write-${op.kind}`;
     await guard();
-    if (op.kind === "move" || op.kind === "place") {
-      const props=op.kind === "place" ? {x:op.x,y:op.y,rotation:op.rotation} : {x:op.x,y:op.y};
+    if (op.kind === "move" || op.kind === "place" || op.kind === "place_on_layer") {
+      const props=op.kind === "move" ? {x:op.x,y:op.y} :
+        op.kind === "place" ? {x:op.x,y:op.y,rotation:op.rotation} :
+        {x:op.x,y:op.y,rotation:op.rotation,layer:op.layer};
       if (!await api.pcb_PrimitiveComponent.modify(op.component_id,props)) throw new Error("Placement returned no object");
     } else if (op.kind === "line") {
       const obj = await api.pcb_PrimitiveLine.create(op.net,op.layer,op.x1,op.y1,op.x2,op.y2,op.width,false);
@@ -209,7 +342,7 @@ try {
   const visualFootprints=created.filter(item=>item.op.kind==="footprint");
   if (after.components.length !== baseline.components.length+visualFootprints.length) throw new Error("Component count changed");
   for (const c of after.components) {
-    const b = beforeComponents.get(c.id), op = a.operations.find(o => ["move","place"].includes(o.kind) && o.component_id === c.id);
+    const b = beforeComponents.get(c.id), op = a.operations.find(o => ["move","place","place_on_layer"].includes(o.kind) && o.component_id === c.id);
     if(!b){
       const visual=visualFootprints.find(item=>item.id===c.id)?.op;
       const createdFootprint=visualFootprints.find(item=>item.id===c.id);
@@ -220,22 +353,51 @@ try {
         throw new Error("Visual-only footprint device/pose/physical-pad readback mismatch");
       continue;
     }
-    const targetX=op?.x ?? b.x,targetY=op?.y ?? b.y,targetRotation=op?.kind === "place" ? op.rotation : b.rotation;
+    const targetX=op?.x ?? b.x,targetY=op?.y ?? b.y,
+      targetRotation=["place","place_on_layer"].includes(op?.kind) ? op.rotation : b.rotation,
+      targetLayer=op?.kind === "place_on_layer" ? op.layer : b.layer;
     const rotationDelta=targetRotation-b.rotation;
-    if (!close(c.x,targetX) || !close(c.y,targetY) || c.layer !== b.layer || !close(c.rotation,targetRotation) ||
-        c.locked !== b.locked || c.designator !== b.designator || c.pads.length !== b.pads.length)
+    if (!close(c.x,targetX) || !close(c.y,targetY) || c.layer !== targetLayer || !close(c.rotation,targetRotation) ||
+        c.locked !== b.locked || c.designator !== b.designator || !sameLibraryIdentity(c.device,b.device) ||
+        !sameLibraryIdentity(c.footprint,b.footprint) || c.pads.length !== b.pads.length)
       throw new Error("Component readback mismatch");
-    for (const p of c.pads) {
-      const old = b.pads.find(q => q.id === p.id);
-      if (!old || p.net !== old.net || p.number !== old.number || p.layer !== old.layer)
-        throw new Error("Physical pad readback mismatch");
-      const rotated=rotationDelta ? api.sys_Math.rotate([{x:old.x,y:old.y}],rotationDelta,b.x,b.y)[0] : {x:old.x,y:old.y};
-      const expectedX=rotated.x+targetX-b.x,expectedY=rotated.y+targetY-b.y;
-      if (!close(p.x,expectedX) || !close(p.y,expectedY)) throw new Error("Physical pad transform mismatch");
+    const sideChanged=op?.kind==="place_on_layer"&&op.layer!==b.layer;
+    const [xmin,ymin,xmax,ymax]=sideChanged?a.constraints.region:[-Infinity,-Infinity,Infinity,Infinity];
+    const maxPadRadius=Math.max(0,...b.pads.map(p=>Math.hypot(p.x-b.x,p.y-b.y)));
+    if(sideChanged)placementDiagnostics={pad_count:c.pads.length,max_pad_radius_before:maxPadRadius,
+      max_pad_radius_after:Math.max(0,...c.pads.map(p=>Math.hypot(p.x-targetX,p.y-targetY))),
+      pads_outside_region:c.pads.filter(p=>p.x<xmin||p.x>xmax||p.y<ymin||p.y>ymax).length,
+      pad_layer_mismatches:c.pads.filter(p=>{const old=b.pads.find(q=>q.id===p.id);return !old||p.layer!==(old.layer===b.layer?targetLayer:old.layer);}).length};
+    if(placementProfile&&!padPositionsMatch(op.expected_pad_positions,c.pads))
+      throw new Error("Physical Pad coordinates differ from the source-footprint pose and coordinate frame");
+    for(const p of c.pads){
+      const old=b.pads.find(q=>q.id===p.id);
+      const expectedPadLayer=old?.layer===b.layer?targetLayer:old?.layer;
+      if (!old || p.net !== old.net || p.number !== old.number || p.layer !== expectedPadLayer)
+        throw new Error("Physical pad identity or side readback mismatch");
+      if(placementProfile&&!sameNativePadGeometry(p,old))
+        throw new Error("Native physical Pad shape, hole, or metallization changed during placement");
+      if(sideChanged){
+        if(!Number.isFinite(p.x)||!Number.isFinite(p.y)||p.x<xmin||p.x>xmax||p.y<ymin||p.y>ymax||
+            Math.hypot(p.x-targetX,p.y-targetY)>maxPadRadius+0.15)
+          throw new Error("Flipped physical pad lies outside the planned region or component envelope");
+      }else{
+        const rotated=rotationDelta ? api.sys_Math.rotate([{x:old.x,y:old.y}],rotationDelta,b.x,b.y)[0] : {x:old.x,y:old.y};
+        const expectedX=rotated.x+targetX-b.x,expectedY=rotated.y+targetY-b.y;
+        if (!closePhysicalPad(p.x,expectedX) || !closePhysicalPad(p.y,expectedY)) {
+          padTransformDiagnostic={pad_number:p.number,
+            expected_translation:{x:targetX-b.x,y:targetY-b.y},
+            observed_translation:{x:p.x-old.x,y:p.y-old.y},
+            error_distance:Math.hypot(p.x-expectedX,p.y-expectedY)};
+          throw new Error("Physical pad transform mismatch");
+        }
+      }
     }
   }
   if (JSON.stringify([...after.nets].sort()) !== JSON.stringify([...baseline.nets].sort()) || JSON.stringify(after.layers) !== JSON.stringify(baseline.layers))
     throw new Error("Nets or layers changed");
+  if (placementProfile && JSON.stringify(after.visual_geometry)!==JSON.stringify(baseline.visual_geometry))
+    throw new Error("Placement candidate changed the pre-existing track/via/pour/outline inventory");
   const outlineOperation=a.operations.find(operation=>operation.kind==="outline"||operation.kind==="replace_outline");
   if(outlineOperation){
     if(after.outline_primitive_ids===null)throw new Error("Board outline inventory is unavailable after the edit");
@@ -283,6 +445,58 @@ try {
   if (!await api.pcb_Document.commitCommandGroup(groupId)) throw new Error("Command group commit not confirmed");
   committed = true;
   const finalSource = await source();
+  if (placementProfile) {
+    stage="save-native-project";
+    const currentProject=await api.dmt_Project.getCurrentProjectInfo();
+    const currentDocument=await api.dmt_SelectControl.getCurrentDocumentInfo();
+    if(currentProject?.uuid!==a.expected_project_uuid||currentDocument?.uuid!==a.pcb_uuid||
+        currentDocument?.parentProjectUuid!==a.expected_project_uuid||currentDocument?.documentType!==3)
+      return fail("save_unconfirmed","Placement committed but the exact project/PCB focus changed before save",
+        {committed:true,recovery_required:true,source_sha256:await hash(finalSource),saved_to_native_project:false});
+    const saved=await api.pcb_Document.save();
+    if(saved!==true)
+      return fail("save_unconfirmed","Placement committed but native project save was not confirmed",
+        {committed:true,recovery_required:true,source_sha256:await hash(finalSource),saved_to_native_project:false});
+    if(await api.dmt_Project.waitForReady(a.expected_project_uuid,30000)!==true)
+      return fail("save_unconfirmed","Placement committed but project readiness after save was not confirmed",
+        {committed:true,recovery_required:true,source_sha256:await hash(finalSource),saved_to_native_project:false});
+    await new Promise(resolve=>setTimeout(resolve,1200));
+    await guard();
+    const savedSource=await source();
+    if(semanticPcbHead(savedSource,a.pcb_uuid)!==semanticPcbHead(finalSource,a.pcb_uuid))
+      return fail("save_unconfirmed","Native PCB semantic source changed while placement was saved",
+        {committed:true,recovery_required:true,source_sha256:await hash(savedSource),saved_to_native_project:null});
+    const savedSnapshot=await capture();
+    if(savedSnapshot.source_sha256!==await hash(savedSource)||savedSnapshot.components.length!==baseline.components.length)
+      return fail("save_unconfirmed","Saved placement source and complete component readback do not agree",
+        {committed:true,recovery_required:true,source_sha256:await hash(savedSource),saved_to_native_project:null});
+    for(const component of savedSnapshot.components){
+      const previous=beforeComponents.get(component.id);
+      const previousPads=new Map(previous?.pads.map(pad=>[pad.id,pad]));
+      if(component.pads.length!==previousPads.size||component.pads.some(pad=>{
+        const original=previousPads.get(pad.id);
+        return !original||!sameNativePadGeometry(pad,original);
+      }))
+        return fail("save_unconfirmed","Native physical Pad shape, hole, or metallization changed while saving",
+          {committed:true,recovery_required:true,source_sha256:savedSnapshot.source_sha256,saved_to_native_project:null});
+    }
+    const placementReadback=savedSnapshot.components.map(component=>({
+    id:component.id,designator:component.designator,device_uuid:component.device?.uuid??null,
+      device_library_uuid:component.device?.libraryUuid??null,
+      footprint_uuid:component.footprint?.uuid??null,footprint_library_uuid:component.footprint?.libraryUuid??null,
+      x:component.x,y:component.y,
+      rotation:component.rotation,layer:component.layer,locked:component.locked,
+      pads:component.pads.map(pad=>({id:pad.id,number:pad.number,net:pad.net,layer:pad.layer,x:pad.x,y:pad.y,
+        pad_shape:pad.pad_shape,hole:pad.hole,metallization:pad.metallization}))
+        .sort((left,right)=>left.id.localeCompare(right.id))
+    })).sort((left,right)=>left.id.localeCompare(right.id));
+    return {ok:true,status:"completed",group_id:groupId,operation_count:a.operations.length,
+      candidate_id:a.placement_candidate_id,created_ids:[],source:savedSource,source_sha256:await hash(savedSource),
+      semantic_source_sha256:savedSnapshot.semantic_source_sha256,
+      saved_to_native_project:true,drc_required:true,atomic_placement_candidate:true,
+      placement_readback:placementReadback,
+      limitation:"Placement was saved after exact component/pad readback. Independent project reopen, DRC, routing, SI/PI, DFM and functional checks remain separate."};
+  }
   return {ok:true,status:"completed",group_id:groupId,operation_count:a.operations.length,created_ids:created.map(x=>x.id),
     source:finalSource,source_sha256:await hash(finalSource),saved_to_native_project:false,drc_required:true,
     visual_only_component_count:visualFootprints.length,visual_only_no_device_or_net_binding:visualFootprints.length>0,
@@ -298,5 +512,7 @@ try {
   } else if (committed) rollback = "not_attempted_after_commit";
   const errorMessage=errorDetail(e);
   return fail("rejected",errorMessage,{stage,error_type:e?.name??typeof e,rollback,
-    recovery_required:rollback !== "not_needed" && rollback !== "source_verified",committed});
+    recovery_required:rollback !== "not_needed" && rollback !== "source_verified",committed,
+    ...(placementDiagnostics?{placement_diagnostics:placementDiagnostics}:{}),
+    ...(padTransformDiagnostic?{pad_transform_diagnostic:padTransformDiagnostic}:{})});
 }

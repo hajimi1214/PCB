@@ -2,7 +2,11 @@
 
 **让 Codex 根据原理图，在嘉立创 EDA 专业版中设计和检查 PCB。** 首个验证目标是 **4 层 MCU 控制板**。
 
-当前版本 **0.4.0**：资料库有92条公开来源，PCB MCP提供24个工具，另有项目隔离的 Windows-MCP 界面控制。插件能读取 JLCEDA 原生网表和全部 ratline，并提供有限绘板、原生自动布线和有 DRC/飞线门槛的 Gerber、BOM、贴片坐标导出。测试副本在 JLCEDA Pro 网页版4.1.105完成141项DRC、0个问题；Gerber对话框报告生成成功，但浏览器保存位置尚未完成，ZIP层与钻孔检查未验收。此前原生自动布线 job 停在1%后取消。当前仍无已验收、可下单的4层MCU成品。
+当前版本 **0.4.1**：资料库有130条来源登记，MCP catalog 与项目配置一致，另有项目隔离的 Windows-MCP。插件能读取 JLCEDA 原生网表和全部 ratline，并提供有限绘板、原生自动布线、PCB-IR 检查、有条件规则验证和哈希绑定的自主布局运行入口。2026-11-23 在既有四层测试副本上真实生成 Gerber、BOM 和贴片坐标文件，fresh DRC 为零违规，ratline 为零，声明 PAD_NET 比较为512/512匹配，输出通过本地结构检查。测试副本的 Board、孤立 PCB/SCH 文件已清理。独立 CAM、插件生成 PCB、原生工程重开、板厂 DFM 与功能仍未验收，因此当前仍无已验收、可下单的4层MCU成品。
+
+**G0 原理图到 PCB 执行闭环已通过。** 2026-11-26/27 已在 JLCEDA Pro 4.1.100 中将 `.epro2` 经官方 ImportDocument 导入隔离账户工程，并从精确关联原理图导入14个真实器件。SCH-native、PCB-native及实时Pad比较为14/14器件、84个Pin声明、96个物理Pad、19个非空网络、8个显式NC，缺失、额外、网络映射及封装绑定异常均为零。重复编号物理Pad按primitive ID逐个保留。原生工程从独立的新GUI会话重新打开，比较通过且 `save()` 返回成功。8组Device/Footprint精确UUID均解析成功。Device库内部跨表源未通过Pro接口读回，当前PCB实例的Pin/物理Pad/Net对应已基于实际网表和每个物理Pad逐项核验。G0不包含独立DRC、铜几何连通或制造验收。详见 [G0实际执行验收记录](docs/g0-report.md)。
+
+**当前阶段为 G1 自主布局引擎。** 已实现EDA无关布局模型、拓扑功能角色推断、多候选优化、多目标评分、KiCad SCH/PCB声明映射检查、规范化输入构建、JSON CLI和JLCEDA写入批次预检适配。开源挑战原理图到源PCB物理焊盘声明映射通过。探索候选在已建模几何约束下经独立复核无违规，但仍因未验证硬约束标记为不可行。Pro转换后的SCH相比源KiCad SCH有243对网络分区差异、103个网络名称差异，Device库解析34组中0组成功；固定导入动作的`importChanges`返回false，目标读回0器件/0 Pad，没有写入布局几何。临时测试克隆已清理，原PCB/SCH仍在。G1尚无真实EDA布局/DRC/独立重开验收。详见 [G1 布局引擎进展](docs/g1-placement-engine.md)。
 
 2026-11-22 完成 RP2040 Minimal、Adafruit Feather STM32F405 和 HackRF One 三份开源案例的外观指标提取与独立布局任务书。真实 EDA 试验只将 RP2040 空白目标板推进到程序化圆角板框，两个目标都因未导入原理图器件而有 1 条 Netlist Error；Feather 与 HackRF 的工程导入未获 EDA 确认。尚无一块完整 PCB 通过布线、DRC 和制造验收。逐板任务与失败证据保存在测试环境的 local/board-challenges/analysis/test-run-2026-11-22.json。
 
@@ -14,6 +18,8 @@
 - [EDA 接口研究](research/eda/findings.md)：官方原生 CLI/MCP、网关备用方案、版本/单位差异和 API 边界。
 - [多层板与制造研究](research/rules/findings.md)：JLCPCB、TI、ADI 一手资料及条件化设计规则。
 - [开源硬件与工具案例](research/cases/findings.md)：实际读取 PCB/原理图，比较适用范围和许可。
+- [第一阶段研究报告](docs/phase-1-research-report.md) · [核心架构决策](docs/architecture-decision.md)：研究结论、插件能力边界、未完成验证与后续门槛。
+- [PCB-IR 与规则体系](docs/pcb-ir.md)：模型字段、转换审计、网络关联状态、规则分类和实际工程验证。
 - [设计案例指南](docs/field-guide.md) · [接入架构](docs/architecture.md) · [实现路线](docs/roadmap.md) · [首板输入表](templates/board-intake.md)。
 
 ## Codex 技能
@@ -40,12 +46,16 @@ python tools/pcb.py search "CLI MCP 单位"
 python tools/pcb.py sources rules-jlc-impedance
 python tools/pcb.py verify-sources
 python tools/epro2.py "项目.epro2" --summary
+python tools/pcb_ir_cli.py inspect "项目.epro2" --board-uuid "<BOARD UUID>"
+python tools/pcb_ir_cli.py validate-ir local/pcb-ir/<artifact>.ir.json
+python tools/pcb_ir_cli.py compare-native "项目.epro2" "<BOARD UUID>" local/eda-snapshots/<sha256>.netlist
+python tools/pcb_ir_cli.py validate-rules templates/rules/four-layer-mcu.example.json templates/rules/four-layer-mcu.example.facts.json
 python tools/check_repo.py
 python -m unittest discover -s tests -v
 node --test --test-concurrency=1 tests/test_eda_actions.js tests/test_drawing_actions.js
 ```
 
-普通 Python 命令行下，结构解析可使用 `python tools/epro2.py "项目.epro2" --summary`。MCP/归档解析都不是电气设计审核、DRC 或制造验收。
+`pcb_ir_cli.py inspect` 从 `.epro2` 创建 vendor-neutral PCB-IR；PCB 原生网表对照可使用 MCP `pcb_ir_compare_native_netlist` 或 CLI `compare-native`。SCH 原生网表对照先从精确关联的 SCH 页用 `pcb_eda_connectivity` 导出，再用 `pcb_ir_compare_schematic_netlist` 验证捕获回执和逐实例声明。规则 validation 只有在 facts 明确带源单位和适用条件时才会 pass。IR artifact 与具体工程模型写在 Git 忽略的 `local/pcb-ir/`。网表声明比较不验证铜几何、DRC 或制造正确性。
 
 已保存本地原文时，使用 `python tools/pcb.py verify-sources --require-snapshots` 做严格哈希检查。全文快照和提取文本默认不提交 Git；新克隆的普通检查会明确报告快照缺失，仅验证来源清单结构，不会把缺失原文标成“已验证”。这些检查也不等于 PCB 的 ERC/DRC、仿真或实测。Codex 已信任且加载插件后，也可以直接调用 MCP 工具；EDA观察、有限绘板和DRC各自报告证据与限制，不能互相替代。
 

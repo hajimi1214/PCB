@@ -4,9 +4,12 @@ import io
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 import zipfile
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from tests.test_placement_cli import payload_from_problem
+from tools.placement_cli import read_problem
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("pcb_mcp_under_test", ROOT / "tools" / "pcb_mcp.py")
@@ -54,15 +57,1042 @@ class MpcServerTests(unittest.TestCase):
         self.assertEqual(reply["result"]["protocolVersion"], "2025-03-26")
         catalog = self.server.dispatch({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
         self.assertEqual([x["name"] for x in catalog], ["pcb_search", "pcb_sources", "pcb_case_search", "pcb_inspect_local_project", "pcb_query_board",
-            "pcb_eda_status", "pcb_eda_sessions", "pcb_eda_inspect", "pcb_eda_open_pcb", "pcb_eda_open_schematic_page", "pcb_eda_connectivity", "pcb_eda_ratlines", "pcb_eda_drc",
-            "pcb_eda_copy", "pcb_import_reference_project", "pcb_eda_create_layout_board", "pcb_eda_initialize_layout_board", "pcb_eda_resume_layout", "pcb_eda_register_visual_target",
-            "pcb_draw_preview", "pcb_draw_apply", "pcb_draw_export", "pcb_draw_export_manufacturing",
+            "pcb_eda_status", "pcb_eda_sessions", "pcb_eda_inspect", "pcb_eda_import_diagnostics", "pcb_eda_open_pcb", "pcb_eda_open_schematic_page", "pcb_eda_inspect_copper", "pcb_eda_component_physical_pads", "pcb_eda_capture_target_mounting_holes", "pcb_eda_capture_g0", "pcb_eda_probe_device_package", "pcb_eda_search_device_library_exact_names", "pcb_eda_connectivity", "pcb_eda_ratlines", "pcb_eda_drc", "pcb_eda_create_project_device_from_source",
+            "pcb_eda_copy", "pcb_eda_recover_schematic_only_copy_identity", "pcb_eda_create_empty_pcb_for_schematic_only_board", "pcb_eda_apply_rp2040_source_no_connect", "pcb_eda_resume_rp2040_schematic_import_validation", "pcb_eda_import_local_epro2", "pcb_eda_import_public_project_local", "pcb_eda_import_rp2040_local_kicad", "pcb_eda_import_cloud_epro2", "pcb_import_reference_project", "pcb_eda_create_layout_board", "pcb_eda_recover_import_attempt", "pcb_eda_resume_recovered_schematic_import", "pcb_eda_initialize_layout_board", "pcb_eda_initialize_copy_layout", "pcb_eda_resume_layout", "pcb_eda_register_visual_target",
+            "pcb_draw_preview", "pcb_draw_apply", "pcb_draw_auto_layout", "pcb_draw_auto_layout_status", "pcb_draw_set_four_layers", "pcb_draw_copy_source_outline", "pcb_draw_rebuild_copper", "pcb_draw_export", "pcb_draw_export_manufacturing",
             "pcb_route_preview", "pcb_route_start", "pcb_route_status", "pcb_route_cancel", "pcb_route_export",
-            "pcb_eda_test_copy", "pcb_eda_test_copy_cleanup"])
+            "pcb_eda_test_copy", "pcb_eda_test_copy_cleanup", "pcb_eda_test_copy_resume",
+            "pcb_ir_inspect", "pcb_ir_compare_native_netlist", "pcb_ir_compare_schematic_netlist", "pcb_rules_validate",
+            "pcb_placement_run", "pcb_placement_candidate_preflight"])
+        initialize=next(x for x in catalog if x["name"]=="pcb_eda_initialize_layout_board")["inputSchema"]
+        self.assertNotIn("layout_pcb_uuid",initialize["required"])
+        self.assertNotIn("session_id",initialize["required"])
+        self.assertEqual(initialize["properties"]["layout_pcb_uuid"]["type"],"string")
+        self.assertTrue(next(x for x in catalog if x["name"]=="pcb_eda_component_physical_pads")["annotations"]["readOnlyHint"])
+        mounting_holes=next(x for x in catalog if x["name"]=="pcb_eda_capture_target_mounting_holes")
+        self.assertTrue(mounting_holes["annotations"]["readOnlyHint"])
+        self.assertEqual(set(mounting_holes["inputSchema"]["required"]),
+                         {"session_id","expected_project_uuid","expected_document_uuid","pcb_uuid","board_name","schematic_uuid"})
+        self.assertFalse(mounting_holes["inputSchema"]["additionalProperties"])
+        self.assertTrue(next(x for x in catalog if x["name"]=="pcb_eda_capture_g0")["annotations"]["readOnlyHint"])
+        diagnostics=next(x for x in catalog if x["name"]=="pcb_eda_import_diagnostics")
+        self.assertTrue(diagnostics["annotations"]["readOnlyHint"])
+        self.assertNotIn("search_terms",diagnostics["inputSchema"]["properties"])
         self.assertTrue(all(x["annotations"]["readOnlyHint"] for x in catalog[:9]))
-        self.assertFalse(catalog[-1]["annotations"]["readOnlyHint"])
+        self.assertFalse(next(x for x in catalog if x["name"] == "pcb_eda_test_copy_cleanup")["annotations"]["readOnlyHint"])
+        self.assertTrue(next(x for x in catalog if x["name"] == "pcb_draw_auto_layout_status")["annotations"]["readOnlyHint"])
+        self.assertTrue(all(next(x for x in catalog if x["name"] == name)["annotations"]["readOnlyHint"]
+                            for name in ("pcb_ir_inspect", "pcb_ir_compare_native_netlist",
+                                         "pcb_ir_compare_schematic_netlist", "pcb_rules_validate")))
         self.assertTrue(all(x["annotations"]["openWorldHint"] is False for x in catalog[:5]))
-        self.assertTrue(all(x["annotations"]["openWorldHint"] is True for x in catalog[5:]))
+        self.assertTrue(all(x["annotations"]["openWorldHint"] is True for x in catalog[5:12]))
+        self.assertTrue(all(x["annotations"]["openWorldHint"] is True for x in catalog[13:33]))
+        ir_names={"pcb_ir_inspect","pcb_ir_compare_native_netlist","pcb_ir_compare_schematic_netlist","pcb_rules_validate"}
+        self.assertTrue(all(x["annotations"]["openWorldHint"] is False for x in catalog if x["name"] in ir_names))
+        placement = next(x for x in catalog if x["name"] == "pcb_placement_run")
+        self.assertEqual(set(placement["inputSchema"]["properties"]),
+                         {"input_path", "input_sha256", "experiment_id", "hypothesis"})
+        self.assertEqual(set(placement["inputSchema"]["required"]),
+                         {"input_path", "input_sha256", "experiment_id", "hypothesis"})
+        self.assertFalse(placement["inputSchema"]["additionalProperties"])
+        self.assertFalse(placement["annotations"]["readOnlyHint"])
+        self.assertFalse(placement["annotations"]["idempotentHint"])
+        preflight = next(x for x in catalog if x["name"] == "pcb_placement_candidate_preflight")
+        self.assertEqual(set(preflight["inputSchema"]["properties"]), {"experiment_id", "candidate_id"})
+        self.assertEqual(set(preflight["inputSchema"]["required"]), {"experiment_id", "candidate_id"})
+        self.assertTrue(preflight["inputSchema"]["additionalProperties"] is False)
+        self.assertTrue(preflight["annotations"]["readOnlyHint"])
+        self.assertTrue(preflight["annotations"]["idempotentHint"])
+
+    def test_placement_candidate_preflight_dispatches_only_artifact_ids(self):
+        result = {
+            "status": "blocked",
+            "candidate_id": "a" * 20,
+            "eda_called": False,
+            "pose_data_returned": False,
+            "source_evidence_authenticated": False,
+            "eda_preconditions_complete": False,
+        }
+        service = Mock()
+        service.placement_candidate_preflight.return_value = result
+        self.server._drawing_service = service
+
+        response = self.server.dispatch({
+            "jsonrpc": "2.0", "id": 42, "method": "tools/call",
+            "params": {"name": "pcb_placement_candidate_preflight", "arguments": {
+                "experiment_id": "mcp-rp2040-g1-20261202",
+                "candidate_id": "a" * 20,
+            }},
+        })
+
+        service.placement_candidate_preflight.assert_called_once_with(
+            "mcp-rp2040-g1-20261202", "a" * 20
+        )
+        self.assertEqual(response["result"]["structuredContent"], result)
+        for invalid in (
+            {"experiment_id": "mcp-rp2040-g1-20261202", "candidate_id": "a" * 20,
+             "poses": {"U1": {"x": 1, "y": 2}}},
+            {"experiment_id": "mcp-rp2040-g1-20261202", "candidate_id": "a" * 20,
+             "coordinate_frame": {"status": "observed"}},
+        ):
+            with self.assertRaises(pcb_mcp.ToolError):
+                self.server.call_tool({"name": "pcb_placement_candidate_preflight", "arguments": invalid})
+        service.placement_candidate_preflight.assert_called_once()
+
+    def test_placement_tool_runs_only_hash_bound_local_input_and_returns_pose_free_summary(self):
+        analysis = self.root / "local" / "board-challenges" / "analysis"
+        analysis.mkdir(parents=True)
+        problem = analysis / "problem.json"
+        problem.write_text(json.dumps(payload_from_problem()), encoding="utf-8")
+        requested_hash = hashlib.sha256(problem.read_bytes()).hexdigest()
+        pipeline_result = {
+            "status": "pipeline_complete",
+            "input_sha256": requested_hash,
+            "candidate_count": 8,
+            "hard_feasible_candidate_count": 0,
+            "learning_disposition": "recorded_no_promotion",
+            "artifacts": {
+                label: {"name": f"mcp-layout-check.{label}.json", "sha256": "b" * 64}
+                for label in ("candidates", "verification", "experiment", "pipeline")
+            },
+        }
+
+        with patch("tools.placement_pipeline.run_pipeline", return_value=pipeline_result) as run_pipeline:
+            response = self.server.dispatch({
+                "jsonrpc": "2.0",
+                "id": 31,
+                "method": "tools/call",
+                "params": {"name": "pcb_placement_run", "arguments": {
+                    "input_path": "local/board-challenges/analysis/problem.json",
+                    "input_sha256": requested_hash,
+                    "experiment_id": "mcp-layout-check",
+                    "hypothesis": "Verify the normal MCP entry point for the offline optimizer.",
+                }},
+            })
+            result = response["result"]["structuredContent"]
+
+        run_pipeline.assert_called_once_with(
+            problem.resolve(),
+            analysis.resolve(),
+            experiment_id="mcp-layout-check",
+            hypothesis="Verify the normal MCP entry point for the offline optimizer.",
+            expected_input_sha256=requested_hash,
+        )
+        self.assertEqual(result["candidate_count"], 8)
+        self.assertEqual(result["hard_feasible_candidate_count"], 0)
+        self.assertFalse(result["eda_called"])
+        self.assertFalse(result["pose_data_returned"])
+        self.assertEqual(result["input_provenance"], "file_sha256_only")
+        self.assertFalse(result["source_evidence_authenticated"])
+        self.assertNotIn("poses", result)
+        self.assertEqual(result["artifacts"]["pipeline"]["sha256"], "b" * 64)
+        self.assertEqual(
+            result["artifacts"]["pipeline"]["local_path"],
+            "local/board-challenges/analysis/mcp-layout-check.pipeline.json",
+        )
+
+    def test_placement_tool_bounds_optimizer_work_before_pipeline_run(self):
+        analysis = self.root / "local" / "board-challenges" / "analysis"
+        analysis.mkdir(parents=True)
+        problem_payload = payload_from_problem()
+        problem_payload["optimizer"].update(candidate_count=16, iterations_per_candidate=100000)
+        problem = analysis / "large-problem.json"
+        problem.write_text(json.dumps(problem_payload), encoding="utf-8")
+        arguments = {
+            "input_path": "local/board-challenges/analysis/large-problem.json",
+            "input_sha256": hashlib.sha256(problem.read_bytes()).hexdigest(),
+            "experiment_id": "mcp-layout-budget",
+            "hypothesis": "Reject work beyond the MCP execution budget.",
+        }
+
+        with patch("tools.placement_pipeline.run_pipeline") as run_pipeline:
+            with self.assertRaisesRegex(pcb_mcp.ToolError, "limited to"):
+                self.server.call_tool({"name": "pcb_placement_run", "arguments": arguments})
+
+        run_pipeline.assert_not_called()
+
+    def test_placement_tool_bounds_initial_grid_work_for_extreme_spacing_and_board_size(self):
+        analysis = self.root / "local" / "board-challenges" / "analysis"
+        analysis.mkdir(parents=True)
+        payloads = []
+
+        tiny_grid = payload_from_problem()
+        tiny_grid["optimizer"].update(
+            candidate_count=1,
+            iterations_per_candidate=1,
+            initial_grid_step_mm=1e-100,
+        )
+        payloads.append(("tiny-grid.json", tiny_grid))
+
+        huge_board = payload_from_problem()
+        huge_board["board_outline_mm"] = [
+            [x * 1e60, y * 1e60]
+            for x, y in huge_board["board_outline_mm"]
+        ]
+        huge_board["optimizer"].update(
+            candidate_count=1,
+            iterations_per_candidate=1,
+            initial_grid_step_mm=1e-3,
+        )
+        payloads.append(("huge-board.json", huge_board))
+
+        huge_narrow_board = payload_from_problem()
+        huge_narrow_board["board_outline_mm"] = [
+            [x * 1e60, y * 0.01]
+            for x, y in huge_narrow_board["board_outline_mm"]
+        ]
+        huge_narrow_board["optimizer"].update(
+            candidate_count=1,
+            iterations_per_candidate=1,
+            initial_grid_step_mm=1e-3,
+        )
+        payloads.append(("huge-narrow-board.json", huge_narrow_board))
+
+        with patch("tools.placement_pipeline.run_pipeline") as run_pipeline:
+            for filename, payload in payloads:
+                with self.subTest(filename=filename):
+                    problem = analysis / filename
+                    problem.write_text(json.dumps(payload), encoding="utf-8")
+                    arguments = {
+                        "input_path": f"local/board-challenges/analysis/{filename}",
+                        "input_sha256": hashlib.sha256(problem.read_bytes()).hexdigest(),
+                        "experiment_id": "mcp-initial-grid-budget",
+                        "hypothesis": "Reject initial placement grids beyond the bounded compute budget.",
+                    }
+                    with self.assertRaisesRegex(pcb_mcp.ToolError, "initial"):
+                        self.server.call_tool({"name": "pcb_placement_run", "arguments": arguments})
+
+        run_pipeline.assert_not_called()
+
+    def test_placement_tool_bounds_one_bbox_congestion_score_for_large_board_and_fine_cells(self):
+        analysis = self.root / "local" / "board-challenges" / "analysis"
+        analysis.mkdir(parents=True)
+        payload = payload_from_problem()
+        payload["board_outline_mm"] = [[0, 0], [200000, 0], [200000, 200000], [0, 200000]]
+        payload["optimizer"].update(
+            candidate_count=1,
+            iterations_per_candidate=1,
+            grid_step_mm=200000,
+            initial_grid_step_mm=200000,
+            congestion_estimator="bbox_cells_v1",
+            congestion_grid_size_mm=100,
+        )
+        problem = analysis / "bbox-score-single-budget.json"
+        problem.write_text(json.dumps(payload), encoding="utf-8")
+        normalized_problem, optimizer_config = read_problem(problem)
+        total_work, per_score_work, score_calls = pcb_mcp._placement_bbox_cell_score_work(
+            normalized_problem,
+            optimizer_config,
+            optimizer_config.candidate_count * optimizer_config.iterations_per_candidate,
+            pcb_mcp.OPTIMIZER_PIPELINE_PASS_COUNT,
+        )
+        self.assertGreater(per_score_work, pcb_mcp.MAX_PLACEMENT_BBOX_CELLS_PER_SCORE)
+        expected_score_calls = (
+            pcb_mcp.OPTIMIZER_PIPELINE_PASS_COUNT
+            * (optimizer_config.candidate_count * optimizer_config.iterations_per_candidate
+               + 2 * optimizer_config.candidate_count)
+            + optimizer_config.candidate_count
+        )
+        self.assertEqual(score_calls, expected_score_calls)
+
+        arguments = {
+            "input_path": "local/board-challenges/analysis/bbox-score-single-budget.json",
+            "input_sha256": hashlib.sha256(problem.read_bytes()).hexdigest(),
+            "experiment_id": "mcp-bbox-single-score-budget",
+            "hypothesis": "Reject a large per-score bbox congestion grid before pipeline claim creation.",
+        }
+        with patch("tools.placement_pipeline.run_pipeline") as run_pipeline:
+            with self.assertRaisesRegex(pcb_mcp.ToolError, "per-score bbox congestion cell limit"):
+                self.server.call_tool({"name": "pcb_placement_run", "arguments": arguments})
+        run_pipeline.assert_not_called()
+
+    def test_placement_tool_bounds_total_bbox_score_calls_across_candidates_and_annealing(self):
+        analysis = self.root / "local" / "board-challenges" / "analysis"
+        analysis.mkdir(parents=True)
+        payload = payload_from_problem()
+        payload["board_outline_mm"] = [[0, 0], [550, 0], [550, 550], [0, 550]]
+        payload["optimizer"].update(
+            candidate_count=16,
+            iterations_per_candidate=400,
+            grid_step_mm=200000,
+            initial_grid_step_mm=200000,
+            congestion_estimator="bbox_cells_v1",
+            congestion_grid_size_mm=1,
+        )
+        problem = analysis / "bbox-score-total-budget.json"
+        problem.write_text(json.dumps(payload), encoding="utf-8")
+        normalized_problem, optimizer_config = read_problem(problem)
+        total_iterations = optimizer_config.candidate_count * optimizer_config.iterations_per_candidate
+        total_work, per_score_work, score_calls = pcb_mcp._placement_bbox_cell_score_work(
+            normalized_problem,
+            optimizer_config,
+            total_iterations,
+            pcb_mcp.OPTIMIZER_PIPELINE_PASS_COUNT,
+        )
+        self.assertLessEqual(per_score_work, pcb_mcp.MAX_PLACEMENT_BBOX_CELLS_PER_SCORE)
+        self.assertGreater(total_work, pcb_mcp.MAX_PLACEMENT_BBOX_CELL_SCORE_WORK)
+        self.assertEqual(
+            score_calls,
+            pcb_mcp.OPTIMIZER_PIPELINE_PASS_COUNT
+            * (total_iterations + 2 * optimizer_config.candidate_count)
+            + optimizer_config.candidate_count,
+        )
+
+        arguments = {
+            "input_path": "local/board-challenges/analysis/bbox-score-total-budget.json",
+            "input_sha256": hashlib.sha256(problem.read_bytes()).hexdigest(),
+            "experiment_id": "mcp-bbox-score-call-budget",
+            "hypothesis": "Bound bbox congestion work over candidate, anneal and origin-replay scores.",
+        }
+        with patch("tools.placement_pipeline.run_pipeline") as run_pipeline:
+            with self.assertRaisesRegex(pcb_mcp.ToolError, "bbox congestion score-call budget"):
+                self.server.call_tool({"name": "pcb_placement_run", "arguments": arguments})
+        run_pipeline.assert_not_called()
+
+    def test_bbox_cell_budget_does_not_apply_to_rudy_estimator(self):
+        payload = payload_from_problem()
+        payload["optimizer"].update(
+            congestion_estimator="rudy_density_v1",
+            congestion_grid_size_mm=1e-100,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            problem_path = Path(directory) / "rudy-problem.json"
+            problem_path.write_text(json.dumps(payload), encoding="utf-8")
+            problem, config = read_problem(problem_path)
+
+        self.assertEqual(
+            pcb_mcp._placement_bbox_cell_score_work(
+                problem,
+                config,
+                6400,
+                pcb_mcp.OPTIMIZER_PIPELINE_PASS_COUNT,
+            ),
+            (0, 0, 0),
+        )
+
+    def test_initial_grid_work_saturates_nonfinite_extent_to_step_ratio(self):
+        points = (
+            SimpleNamespace(x_mm=0.0, y_mm=0.0),
+            SimpleNamespace(x_mm=1e300, y_mm=0.0),
+            SimpleNamespace(x_mm=1e300, y_mm=1.0),
+            SimpleNamespace(x_mm=0.0, y_mm=1.0),
+        )
+        problem = SimpleNamespace(
+            board_outline=points,
+            edge_anchors=(),
+            components=(),
+            fixed_mechanical_holes=(),
+            keepouts=(),
+            relations=(),
+            nets=(),
+            minimum_different_net_pad_clearance_mm=None,
+            minimum_copper_edge_clearance_mm=None,
+            minimum_hole_copper_clearance_mm=None,
+            minimum_hole_gap_mm=None,
+        )
+        config = SimpleNamespace(
+            initial_grid_step_mm=1e-300,
+            grid_step_mm=1.0,
+            edge_clearance_mm=0.0,
+            candidate_count=1,
+        )
+
+        work, peak_pose_list, _peak_component_work, _candidate_work = (
+            pcb_mcp._placement_initial_grid_work(problem, config)
+        )
+
+        self.assertEqual(work, pcb_mcp.MAX_PLACEMENT_INITIAL_GRID_WORK_PER_OPTIMIZER_PASS + 1)
+        self.assertEqual(peak_pose_list, 0)
+
+    def test_placement_tool_bounds_one_components_initial_candidate_list(self):
+        analysis = self.root / "local" / "board-challenges" / "analysis"
+        analysis.mkdir(parents=True)
+        payload = payload_from_problem()
+        component = next(row for row in payload["components"] if row["reference"] == "U1")
+        component["physical_only"] = True
+        component["physical_classification_evidence"] = payload["outline_evidence"]
+        geometry = next(row for row in payload["geometries"] if row["geometry_id"] == component["geometry_id"])
+        geometry["pads"] = []
+        payload["components"] = [component]
+        payload["geometries"] = [geometry]
+        payload["nets"] = []
+        payload["optimizer"].update(
+            candidate_count=1,
+            iterations_per_candidate=1,
+            initial_grid_step_mm=1e-4,
+        )
+        problem = analysis / "single-component-grid.json"
+        problem.write_text(json.dumps(payload), encoding="utf-8")
+        arguments = {
+            "input_path": "local/board-challenges/analysis/single-component-grid.json",
+            "input_sha256": hashlib.sha256(problem.read_bytes()).hexdigest(),
+            "experiment_id": "mcp-single-component-grid-budget",
+            "hypothesis": "Bound peak memory for one component's initial candidate list.",
+        }
+
+        with patch("tools.placement_pipeline.run_pipeline") as run_pipeline:
+            with self.assertRaisesRegex(pcb_mcp.ToolError, "per-component initial candidate-list limit"):
+                self.server.call_tool({"name": "pcb_placement_run", "arguments": arguments})
+
+        run_pipeline.assert_not_called()
+
+    def test_placement_tool_weights_initial_work_by_soft_pad_group_pairs(self):
+        analysis = self.root / "local" / "board-challenges" / "analysis"
+        analysis.mkdir(parents=True)
+        payload = payload_from_problem()
+        components = [
+            row for row in payload["components"] if row["reference"] in {"U1", "C1"}
+        ]
+        for component in components:
+            component["allowed_rotations"] = [0]
+        geometries_by_id = {row["geometry_id"]: row for row in payload["geometries"]}
+        geometries = [geometries_by_id[row["geometry_id"]] for row in components]
+        grouped_endpoints = []
+        pad_groups = []
+        for component, geometry in zip(components, geometries):
+            pads = []
+            endpoints = []
+            for index in range(180):
+                pad = dict(geometry["pads"][0])
+                pad.update({
+                    "primitive_id": f"{component['reference']}-pad-{index:03d}",
+                    "number": str(index + 1),
+                    "net_id": "n-common",
+                    "local_x_mm": 0.1 + (index % 16) * 0.1,
+                    "local_y_mm": 0.1 + (index // 16) * 0.1,
+                    "width_mm": 0.05,
+                    "height_mm": 0.05,
+                    "copper_layers": ["F.Cu"],
+                })
+                pads.append(pad)
+                endpoints.append([component["component_id"], pad["primitive_id"]])
+            geometry["pads"] = pads
+            grouped_endpoints.append(endpoints)
+            pad_groups.append(endpoints)
+
+        base_net = dict(payload["nets"][0])
+        base_net.update({"net_id": "n-common", "endpoints": [*grouped_endpoints[0], *grouped_endpoints[1]]})
+        base_relation = {
+            "relation_id": "large-soft-pad-group",
+            "kind": "near",
+            "components": [component["component_id"] for component in components],
+            "maximum_distance_mm": 1.0,
+            "hard": False,
+            "status": "observed",
+            "evidence": payload["outline_evidence"],
+            "supporting_net_ids": ["n-common"],
+            "pad_groups": pad_groups,
+            "objective_weight": 1.0,
+        }
+        payload["components"] = components
+        payload["geometries"] = geometries
+        payload["nets"] = [base_net]
+        payload["constraints"]["relations"] = [base_relation]
+        payload["optimizer"].update(
+            candidate_count=16,
+            iterations_per_candidate=1,
+            initial_grid_step_mm=0.045,
+        )
+        problem = analysis / "pad-group-grid.json"
+        problem.write_text(json.dumps(payload), encoding="utf-8")
+        arguments = {
+            "input_path": "local/board-challenges/analysis/pad-group-grid.json",
+            "input_sha256": hashlib.sha256(problem.read_bytes()).hexdigest(),
+            "experiment_id": "mcp-pad-group-grid-budget",
+            "hypothesis": "Weight initial pose enumeration by exact soft Pad-group pair work.",
+        }
+
+        with patch("tools.placement_pipeline.run_pipeline") as run_pipeline:
+            with self.assertRaisesRegex(pcb_mcp.ToolError, "per-component initial geometry budget"):
+                self.server.call_tool({"name": "pcb_placement_run", "arguments": arguments})
+
+        run_pipeline.assert_not_called()
+
+    def test_placement_tool_bounds_aggregate_initial_work_per_candidate(self):
+        analysis = self.root / "local" / "board-challenges" / "analysis"
+        analysis.mkdir(parents=True)
+        payload = payload_from_problem()
+        source_components = payload["components"]
+        source_u1 = next(row for row in source_components if row["reference"] == "U1")
+        source_geometry = next(
+            row for row in payload["geometries"]
+            if row["geometry_id"] == source_u1["geometry_id"]
+        )
+        common_geometry = dict(source_geometry)
+        common_geometry["pads"] = []
+        endpoints = []
+        for index in range(32):
+            pad = dict(source_geometry["pads"][0])
+            pad.update({
+                "primitive_id": f"common-pad-{index:02d}",
+                "number": str(index + 1),
+                "net_id": "n-common",
+                "copper_layers": ["F.Cu"],
+            })
+            common_geometry["pads"].append(pad)
+
+        components = []
+        for index in range(8):
+            component = dict(source_u1)
+            component.update({
+                "component_id": f"component-{index:02d}",
+                "reference": f"U{index + 1}",
+                "geometry_id": common_geometry["geometry_id"],
+                "footprint_id": common_geometry["footprint_id"],
+                "allowed_rotations": [0],
+                "side": "top",
+            })
+            components.append(component)
+            endpoints.extend(
+                [component["component_id"], pad["primitive_id"]]
+                for pad in common_geometry["pads"]
+            )
+
+        net = dict(payload["nets"][0])
+        net.update({"net_id": "n-common", "endpoints": endpoints})
+        relation = {
+            "relation_id": "aggregate-soft-pad-group",
+            "kind": "near",
+            "components": [component["component_id"] for component in components],
+            "maximum_distance_mm": 1.0,
+            "hard": False,
+            "status": "observed",
+            "evidence": payload["outline_evidence"],
+            "supporting_net_ids": ["n-common"],
+            "pad_groups": [endpoints[:128], endpoints[128:]],
+            "objective_weight": 1.0,
+        }
+        payload["components"] = components
+        payload["geometries"] = [common_geometry]
+        payload["nets"] = [net]
+        payload["constraints"]["relations"] = [relation]
+        payload["optimizer"].update(
+            candidate_count=1,
+            iterations_per_candidate=1,
+            grid_step_mm=0.06,
+            initial_grid_step_mm=0.06,
+        )
+        problem = analysis / "aggregate-initial-work.json"
+        problem.write_text(json.dumps(payload), encoding="utf-8")
+        normalized_problem, optimizer_config = read_problem(problem)
+        total_work, peak_pose_list, peak_component_work, per_candidate_work = (
+            pcb_mcp._placement_initial_grid_work(normalized_problem, optimizer_config)
+        )
+        self.assertLessEqual(peak_pose_list, pcb_mcp.MAX_PLACEMENT_INITIAL_POSES_PER_COMPONENT)
+        self.assertLessEqual(peak_component_work, pcb_mcp.MAX_PLACEMENT_INITIAL_WORK_PER_COMPONENT)
+        self.assertGreater(per_candidate_work, pcb_mcp.MAX_PLACEMENT_INITIAL_WORK_PER_CANDIDATE)
+        self.assertGreater(total_work, pcb_mcp.MAX_PLACEMENT_INITIAL_GRID_WORK_PER_OPTIMIZER_PASS)
+        arguments = {
+            "input_path": "local/board-challenges/analysis/aggregate-initial-work.json",
+            "input_sha256": hashlib.sha256(problem.read_bytes()).hexdigest(),
+            "experiment_id": "mcp-aggregate-initial-work-budget",
+            "hypothesis": "Bound aggregate structural scoring across one candidate's initial placements.",
+        }
+
+        with patch("tools.placement_pipeline.run_pipeline") as run_pipeline:
+            with self.assertRaisesRegex(pcb_mcp.ToolError, "per-candidate initial compute budget"):
+                self.server.call_tool({"name": "pcb_placement_run", "arguments": arguments})
+
+        run_pipeline.assert_not_called()
+
+    def test_placement_tool_weights_custom_copper_primitive_vertex_products(self):
+        analysis = self.root / "local" / "board-challenges" / "analysis"
+        analysis.mkdir(parents=True)
+        payload = payload_from_problem()
+        components = [
+            row for row in payload["components"] if row["reference"] in {"U1", "C1"}
+        ]
+        geometries_by_id = {row["geometry_id"]: row for row in payload["geometries"]}
+        geometries = [geometries_by_id[row["geometry_id"]] for row in components]
+        selected_pads = []
+        for component, geometry in zip(components, geometries):
+            pad = next(row for row in geometry["pads"] if row["net_id"] == "n-vcc")
+            pad["copper_layers"] = ["F.Cu"]
+            if component["reference"] == "U1":
+                pad["shape"] = "custom"
+                pad["geometry_is_conservative"] = True
+                pad["custom_copper_polygons_local_mm"] = [
+                    [[-0.01, -0.01], [0.01, -0.01], [0.0, 0.01]]
+                    for _ in range(2700)
+                ]
+            geometry["pads"] = [pad]
+            selected_pads.append([component["component_id"], pad["primitive_id"]])
+
+        net = dict(next(row for row in payload["nets"] if row["net_id"] == "n-vcc"))
+        net["endpoints"] = selected_pads
+        payload["components"] = components
+        payload["geometries"] = geometries
+        payload["nets"] = [net]
+        payload["constraints"]["minimum_different_net_pad_clearance_mm"] = 0.15
+        payload["optimizer"].update(
+            candidate_count=1,
+            iterations_per_candidate=1,
+            grid_step_mm=0.1,
+            initial_grid_step_mm=0.1,
+        )
+        problem = analysis / "custom-copper-vertex-budget.json"
+        problem.write_text(json.dumps(payload), encoding="utf-8")
+        normalized_problem, optimizer_config = read_problem(problem)
+        total_work, peak_pose_list, peak_component_work, per_candidate_work = (
+            pcb_mcp._placement_initial_grid_work(normalized_problem, optimizer_config)
+        )
+        self.assertLessEqual(peak_pose_list, pcb_mcp.MAX_PLACEMENT_INITIAL_POSES_PER_COMPONENT)
+        self.assertGreater(peak_component_work, pcb_mcp.MAX_PLACEMENT_INITIAL_WORK_PER_COMPONENT)
+        self.assertGreater(per_candidate_work, pcb_mcp.MAX_PLACEMENT_INITIAL_WORK_PER_CANDIDATE)
+        self.assertGreater(total_work, pcb_mcp.MAX_PLACEMENT_INITIAL_GRID_WORK_PER_OPTIMIZER_PASS)
+        arguments = {
+            "input_path": "local/board-challenges/analysis/custom-copper-vertex-budget.json",
+            "input_sha256": hashlib.sha256(problem.read_bytes()).hexdigest(),
+            "experiment_id": "mcp-custom-copper-vertex-budget",
+            "hypothesis": "Bound pairwise geometry work from low Pad-count, high-vertex copper primitives.",
+        }
+
+        with patch("tools.placement_pipeline.run_pipeline") as run_pipeline:
+            with self.assertRaisesRegex(pcb_mcp.ToolError, "per-component initial geometry budget"):
+                self.server.call_tool({"name": "pcb_placement_run", "arguments": arguments})
+
+        run_pipeline.assert_not_called()
+
+    def test_placement_tool_counts_static_custom_copper_rebuild_for_non_copper_move(self):
+        analysis = self.root / "local" / "board-challenges" / "analysis"
+        analysis.mkdir(parents=True)
+        payload = payload_from_problem()
+        components = [
+            row for row in payload["components"] if row["reference"] in {"U1", "C1"}
+        ]
+        geometries_by_id = {row["geometry_id"]: row for row in payload["geometries"]}
+        geometries = [geometries_by_id[row["geometry_id"]] for row in components]
+        static_component = next(row for row in components if row["reference"] == "U1")
+        moving_component = next(row for row in components if row["reference"] == "C1")
+        static_geometry = next(row for row in geometries if row["geometry_id"] == static_component["geometry_id"])
+        moving_geometry = next(row for row in geometries if row["geometry_id"] == moving_component["geometry_id"])
+        static_pad = next(row for row in static_geometry["pads"] if row["net_id"] == "n-vcc")
+        moving_pad = next(row for row in moving_geometry["pads"] if row["net_id"] == "n-vcc")
+        static_pad.update({
+            "net_id": "n-static",
+            "shape": "custom",
+            "geometry_is_conservative": True,
+            "copper_layers": ["F.Cu"],
+            "custom_copper_polygons_local_mm": [
+                [[-0.01, -0.01], [0.01, -0.01], [0.0, 0.01]]
+                for _ in range(2700)
+            ],
+        })
+        moving_pad["net_id"] = "n-moving"
+        moving_pad["copper_layers"] = ["F.SilkS"]
+        static_geometry["pads"] = [static_pad]
+        moving_geometry["pads"] = [moving_pad]
+        static_component.update({
+            "locked": True,
+            "allowed_rotations": [0],
+            "fixed_pose": {"x_mm": 10.0, "y_mm": 10.0, "rotation": 0, "side": "top"},
+        })
+        moving_component["allowed_rotations"] = [0]
+
+        static_net = dict(next(row for row in payload["nets"] if row["net_id"] == "n-vcc"))
+        static_net.update({"net_id": "n-static", "endpoints": [[static_component["component_id"], static_pad["primitive_id"]]]})
+        moving_net = dict(static_net)
+        moving_net.update({"net_id": "n-moving", "endpoints": [[moving_component["component_id"], moving_pad["primitive_id"]]]})
+        payload["components"] = components
+        payload["geometries"] = geometries
+        payload["nets"] = [static_net, moving_net]
+        payload["board_outline_mm"] = [[0, 0], [500, 0], [500, 500], [0, 500]]
+        payload["constraints"]["minimum_different_net_pad_clearance_mm"] = 0.15
+        payload["optimizer"].update(
+            candidate_count=1,
+            iterations_per_candidate=1,
+            grid_step_mm=1.01,
+            initial_grid_step_mm=1.01,
+            edge_clearance_mm=0.25,
+        )
+        problem = analysis / "static-custom-copper-rebuild-budget.json"
+        problem.write_text(json.dumps(payload), encoding="utf-8")
+        normalized_problem, optimizer_config = read_problem(problem)
+        total_work, peak_pose_list, peak_component_work, per_candidate_work = (
+            pcb_mcp._placement_initial_grid_work(normalized_problem, optimizer_config)
+        )
+        self.assertLessEqual(peak_pose_list, pcb_mcp.MAX_PLACEMENT_INITIAL_POSES_PER_COMPONENT)
+        self.assertGreater(peak_component_work, pcb_mcp.MAX_PLACEMENT_INITIAL_WORK_PER_COMPONENT)
+        self.assertGreater(per_candidate_work, pcb_mcp.MAX_PLACEMENT_INITIAL_WORK_PER_CANDIDATE)
+        self.assertGreater(total_work, pcb_mcp.MAX_PLACEMENT_INITIAL_GRID_WORK_PER_OPTIMIZER_PASS)
+
+        arguments = {
+            "input_path": "local/board-challenges/analysis/static-custom-copper-rebuild-budget.json",
+            "input_sha256": hashlib.sha256(problem.read_bytes()).hexdigest(),
+            "experiment_id": "mcp-static-custom-copper-rebuild-budget",
+            "hypothesis": "Bound static custom-copper reconstruction when the moving component has no copper.",
+        }
+        with patch("tools.placement_pipeline.run_pipeline") as run_pipeline:
+            with self.assertRaisesRegex(pcb_mcp.ToolError, "per-component initial geometry budget"):
+                self.server.call_tool({"name": "pcb_placement_run", "arguments": arguments})
+        run_pipeline.assert_not_called()
+
+    def test_placement_tool_bounds_sa_custom_pad_vertex_pair_work_before_pipeline(self):
+        analysis = self.root / "local" / "board-challenges" / "analysis"
+        analysis.mkdir(parents=True)
+        payload = payload_from_problem()
+        components = [
+            row for row in payload["components"] if row["reference"] in {"U1", "C1"}
+        ]
+        geometries_by_id = {row["geometry_id"]: row for row in payload["geometries"]}
+        geometries = [geometries_by_id[row["geometry_id"]] for row in components]
+        endpoints = []
+        nets = []
+        for index, (component, geometry) in enumerate(zip(components, geometries)):
+            pad = next(row for row in geometry["pads"] if row["net_id"] == "n-vcc")
+            net_id = f"n-custom-{index}"
+            pad.update({
+                "net_id": net_id,
+                "shape": "custom",
+                "geometry_is_conservative": True,
+                "copper_layers": ["F.Cu"],
+                "custom_copper_polygons_local_mm": [
+                    [[-0.01, -0.01], [0.01, -0.01], [0.0, 0.01]]
+                    for _ in range(1300)
+                ],
+            })
+            geometry["pads"] = [pad]
+            endpoints.append([component["component_id"], pad["primitive_id"]])
+            net = dict(payload["nets"][0])
+            net.update({"net_id": net_id, "endpoints": [endpoints[-1]]})
+            nets.append(net)
+            component["allowed_rotations"] = [0]
+            component["side"] = "top"
+
+        payload["components"] = components
+        payload["geometries"] = geometries
+        payload["nets"] = nets
+        payload["constraints"]["minimum_different_net_pad_clearance_mm"] = 0.15
+        payload["optimizer"].update(
+            candidate_count=1,
+            iterations_per_candidate=400,
+            grid_step_mm=20.0,
+            initial_grid_step_mm=20.0,
+            coordinated_move_probability=0.0,
+        )
+        problem = analysis / "sa-custom-pad-pair-budget.json"
+        problem.write_text(json.dumps(payload), encoding="utf-8")
+        normalized_problem, optimizer_config = read_problem(problem)
+        initial_work, peak_pose_list, peak_component_work, per_candidate_work = (
+            pcb_mcp._placement_initial_grid_work(normalized_problem, optimizer_config)
+        )
+        self.assertLessEqual(peak_pose_list, pcb_mcp.MAX_PLACEMENT_INITIAL_POSES_PER_COMPONENT)
+        self.assertLessEqual(peak_component_work, pcb_mcp.MAX_PLACEMENT_INITIAL_WORK_PER_COMPONENT)
+        self.assertLessEqual(per_candidate_work, pcb_mcp.MAX_PLACEMENT_INITIAL_WORK_PER_CANDIDATE)
+        self.assertLessEqual(
+            initial_work,
+            pcb_mcp.MAX_PLACEMENT_INITIAL_GRID_WORK_PER_OPTIMIZER_PASS,
+        )
+
+        total_iterations = optimizer_config.candidate_count * optimizer_config.iterations_per_candidate
+        iteration_work, per_proposal_work = pcb_mcp._placement_iteration_geometry_work_per_optimizer_pass(
+            normalized_problem,
+            optimizer_config,
+            total_iterations,
+        )
+        self.assertGreater(per_proposal_work, pcb_mcp.MAX_PLACEMENT_GEOMETRY_WORK_PER_PROPOSAL)
+        self.assertGreater(iteration_work, 6_000_000_000)
+        self.assertGreater(
+            iteration_work * pcb_mcp.OPTIMIZER_PIPELINE_PASS_COUNT,
+            12_000_000_000,
+        )
+
+        arguments = {
+            "input_path": "local/board-challenges/analysis/sa-custom-pad-pair-budget.json",
+            "input_sha256": hashlib.sha256(problem.read_bytes()).hexdigest(),
+            "experiment_id": "mcp-sa-custom-pad-pair-budget",
+            "hypothesis": "Bound repeated simulated-annealing custom-copper vertex-pair checks.",
+        }
+        with patch("tools.placement_pipeline.run_pipeline") as run_pipeline:
+            with self.assertRaisesRegex(pcb_mcp.ToolError, "per-proposal geometry work limit"):
+                self.server.call_tool({"name": "pcb_placement_run", "arguments": arguments})
+        run_pipeline.assert_not_called()
+
+    def test_optimizer_pipeline_pass_count_covers_generation_and_origin_replay(self):
+        self.assertEqual(pcb_mcp.OPTIMIZER_PIPELINE_PASS_COUNT, 2)
+        self.assertEqual(
+            pcb_mcp.MAX_PLACEMENT_INITIAL_GRID_WORK_PER_OPTIMIZER_PASS
+            * pcb_mcp.OPTIMIZER_PIPELINE_PASS_COUNT,
+            220_000_000_000,
+        )
+        self.assertEqual(
+            pcb_mcp.MAX_PLACEMENT_ITERATION_GEOMETRY_WORK_PER_OPTIMIZER_PASS
+            * pcb_mcp.OPTIMIZER_PIPELINE_PASS_COUNT,
+            34_000_000_000,
+        )
+        self.assertEqual(
+            pcb_mcp.MAX_PLACEMENT_ITERATION_WORK_PER_OPTIMIZER_PASS
+            * pcb_mcp.OPTIMIZER_PIPELINE_PASS_COUNT,
+            7_400_000,
+        )
+
+    def test_placement_tool_rejects_path_escape_and_pose_override(self):
+        base = {
+            "input_path": "local/board-challenges/analysis/problem.json",
+            "input_sha256": "a" * 64,
+            "experiment_id": "mcp-layout-check",
+            "hypothesis": "Reject unsafe arguments before execution.",
+        }
+
+        with self.assertRaises(pcb_mcp.ToolError):
+            self.server.call_tool({"name": "pcb_placement_run", "arguments": {
+                **base,
+                "poses": {"U1": {"x": 1, "y": 2}},
+            }})
+        with self.assertRaises(pcb_mcp.ToolError):
+            self.server.call_tool({"name": "pcb_placement_run", "arguments": {
+                **base,
+                "input_path": "local/board-challenges/analysis/../../outside.json",
+            }})
+        with self.assertRaises(pcb_mcp.ToolError):
+            self.server.call_tool({"name": "pcb_placement_run", "arguments": {
+                **base,
+                "input_path": "local/board-challenges/analysis/nested/problem.json",
+            }})
+        analysis = self.root / "local" / "board-challenges" / "analysis"
+        with patch.object(self.server, "_is_link", side_effect=lambda path: Path(path) == analysis):
+            with self.assertRaisesRegex(pcb_mcp.ToolError, "symbolic links"):
+                self.server.call_tool({"name": "pcb_placement_run", "arguments": base})
+
+    def test_placement_tool_rejects_oversized_model_with_small_iteration_budget(self):
+        analysis = self.root / "local" / "board-challenges" / "analysis"
+        analysis.mkdir(parents=True)
+        payload = payload_from_problem()
+        payload["components"] *= pcb_mcp.MAX_PLACEMENT_COMPONENTS + 1
+        payload["optimizer"].update(candidate_count=1, iterations_per_candidate=1)
+        problem = analysis / "oversized-model.json"
+        problem.write_text(json.dumps(payload), encoding="utf-8")
+        arguments = {
+            "input_path": "local/board-challenges/analysis/oversized-model.json",
+            "input_sha256": hashlib.sha256(problem.read_bytes()).hexdigest(),
+            "experiment_id": "mcp-layout-model-limit",
+            "hypothesis": "Reject oversized models before optimizer work begins.",
+        }
+
+        with patch("tools.placement_pipeline.run_pipeline") as run_pipeline:
+            with self.assertRaisesRegex(pcb_mcp.ToolError, "components"):
+                self.server.call_tool({"name": "pcb_placement_run", "arguments": arguments})
+
+        run_pipeline.assert_not_called()
+
+    def test_placement_tool_bounds_board_outline_before_geometry_validation(self):
+        analysis = self.root / "local" / "board-challenges" / "analysis"
+        analysis.mkdir(parents=True)
+        payload = payload_from_problem()
+        payload["board_outline_mm"] = [[float(index), 0.0] for index in range(257)]
+        payload["optimizer"].update(candidate_count=1, iterations_per_candidate=1)
+        problem = analysis / "large-outline.json"
+        problem.write_text(json.dumps(payload), encoding="utf-8")
+        arguments = {
+            "input_path": "local/board-challenges/analysis/large-outline.json",
+            "input_sha256": hashlib.sha256(problem.read_bytes()).hexdigest(),
+            "experiment_id": "mcp-layout-outline-limit",
+            "hypothesis": "Reject a large outline before quadratic polygon validation.",
+        }
+
+        with patch("tools.placement_pipeline.run_pipeline") as run_pipeline:
+            with self.assertRaisesRegex(pcb_mcp.ToolError, "256-vertex"):
+                self.server.call_tool({"name": "pcb_placement_run", "arguments": arguments})
+
+        run_pipeline.assert_not_called()
+
+    def test_placement_tool_bounds_relation_pad_group_pair_work(self):
+        analysis = self.root / "local" / "board-challenges" / "analysis"
+        analysis.mkdir(parents=True)
+        payload = payload_from_problem()
+        payload["constraints"]["relations"] = [{
+            "pad_groups": [
+                [["U1", str(index)] for index in range(182)],
+                [["C1", str(index)] for index in range(182)],
+            ],
+        }]
+        payload["optimizer"].update(candidate_count=1, iterations_per_candidate=1)
+        problem = analysis / "large-pad-groups.json"
+        problem.write_text(json.dumps(payload), encoding="utf-8")
+        arguments = {
+            "input_path": "local/board-challenges/analysis/large-pad-groups.json",
+            "input_sha256": hashlib.sha256(problem.read_bytes()).hexdigest(),
+            "experiment_id": "mcp-layout-pad-groups-limit",
+            "hypothesis": "Bound the Cartesian work in Pad-anchored relations.",
+        }
+
+        with patch("tools.placement_pipeline.run_pipeline") as run_pipeline:
+            with self.assertRaisesRegex(pcb_mcp.ToolError, "pad_group_pair_work"):
+                self.server.call_tool({"name": "pcb_placement_run", "arguments": arguments})
+
+        run_pipeline.assert_not_called()
+
+    def test_local_epro2_import_tool_dispatches_only_the_explicit_live_session(self):
+        service=Mock()
+        service.import_local_epro2.return_value={"status":"precondition_failed_no_project_created","retry_allowed":True}
+        self.server._drawing_service=service
+        response=self.server.dispatch({"jsonrpc":"2.0","id":9,"method":"tools/call",
+            "params":{"name":"pcb_eda_import_local_epro2","arguments":{"session_id":"session-local"}}})
+        service.import_local_epro2.assert_called_once_with("session-local")
+        self.assertIn("precondition_failed_no_project_created",response["result"]["content"][0]["text"])
+
+    def test_public_local_epro2_import_tool_dispatches_exact_source_registry_identity(self):
+        service=Mock()
+        service.import_local_public_epro2.return_value={"status":"precondition_failed_no_project_created",
+            "source_id":"case-openemg-pro-epro2-artifact","local_only":True,"cloud_upload":False}
+        self.server._drawing_service=service
+
+        response=self.server.dispatch({"jsonrpc":"2.0","id":20,"method":"tools/call",
+            "params":{"name":"pcb_eda_import_public_project_local","arguments":{
+                "session_id":"blank-local-session","source_id":"case-openemg-pro-epro2-artifact"}}})
+
+        service.import_local_public_epro2.assert_called_once_with(
+            "blank-local-session","case-openemg-pro-epro2-artifact"
+        )
+        self.assertIn("precondition_failed_no_project_created",response["result"]["content"][0]["text"])
+
+    def test_rp2040_offline_kicad_import_tool_dispatches_only_explicit_session(self):
+        service=Mock()
+        service.import_local_rp2040_kicad.return_value={
+            "status":"precondition_failed_no_project_created","retry_allowed":True,
+            "local_only":True,"cloud_upload":False,
+        }
+        self.server._drawing_service=service
+
+        response=self.server.dispatch({"jsonrpc":"2.0","id":21,"method":"tools/call",
+            "params":{"name":"pcb_eda_import_rp2040_local_kicad","arguments":{
+                "session_id":"offline-pro-session"}}})
+
+        service.import_local_rp2040_kicad.assert_called_once_with("offline-pro-session")
+        self.assertIn("precondition_failed_no_project_created",response["result"]["content"][0]["text"])
+
+    def test_native_schematic_netlist_capture_persists_identity_bound_receipt(self):
+        snapshot_directory = self.root / "local" / "eda-snapshots"
+        snapshot_directory.mkdir(parents=True)
+        temporary_path = snapshot_directory / "attempt.netlist"
+        netlist_bytes = b'{"projectId":"project-1","components":{}}'
+        temporary_path.write_bytes(netlist_bytes)
+        netlist_digest = hashlib.sha256(netlist_bytes).hexdigest()
+        result = {
+            "value": {
+                "ok": True,
+                "kind": "schematic",
+                "project_uuid": "project-1",
+                "document_uuid": "page-1",
+                "pcb_uuid": "pcb-1",
+                "schematic_uuid": "schematic-1",
+                "units": "10mil",
+                "source_document_sha256": "a" * 64,
+                "captured_at_utc": "2026-11-28T00:00:00.000Z",
+                "editor_version": "4.1.100",
+                "native_netlist": {
+                    "format": "JLCEDA",
+                    "sha256": netlist_digest,
+                    "bytes": len(netlist_bytes),
+                    "artifact_path": str(temporary_path),
+                },
+            },
+            "evidence": {"script_sha256": "b" * 64},
+        }
+
+        saved = self.server._save_netlist(result, temporary_path)
+
+        metadata = saved["value"]["native_netlist"]
+        netlist_path = self.root / metadata["local_path"]
+        receipt_path = self.root / metadata["capture_receipt"]["local_path"]
+        self.assertTrue(netlist_path.is_file())
+        self.assertTrue(receipt_path.is_file())
+        self.assertEqual(hashlib.sha256(netlist_path.read_bytes()).hexdigest(), netlist_digest)
+        self.assertEqual(
+            hashlib.sha256(receipt_path.read_bytes()).hexdigest(),
+            metadata["capture_receipt"]["sha256"],
+        )
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        self.assertEqual(receipt["project_uuid"], "project-1")
+        self.assertEqual(receipt["document_uuid"], "page-1")
+        self.assertEqual(receipt["native_netlist"]["sha256"], netlist_digest)
+
+    def test_import_diagnostics_requires_exact_project_and_forwards_no_search_terms(self):
+        calls=[]
+        client=Mock()
+        def invoke(action,session_id,args,**kwargs):
+            calls.append((action,session_id,args,kwargs))
+            if action=="inspect_project":
+                return {"status":"observed","value":{"ok":True,"project":{"uuid":"project-exact"}}}
+            return {"status":"observed","value":{"ok":True,"read_only":True,"entries":[]}}
+        client.invoke_script.side_effect=invoke
+        self.server._eda_client=client
+
+        reply=self.server.dispatch({"jsonrpc":"2.0","id":17,"method":"tools/call",
+            "params":{"name":"pcb_eda_import_diagnostics","arguments":{
+                "session_id":"session-exact","expected_project_uuid":"project-exact"}}})
+
+        self.assertEqual([item[0] for item in calls],["inspect_project","inspect_import_diagnostics"])
+        self.assertEqual(calls[0][2],{"expected_project_uuid":"project-exact"})
+        self.assertEqual(calls[1][2],{})
+        self.assertIn("read_only",reply["result"]["content"][0]["text"])
+
+    def test_import_diagnostics_stops_when_project_identity_does_not_match(self):
+        calls=[]
+        client=Mock()
+        def invoke(action,session_id,args,**kwargs):
+            calls.append(action)
+            return {"status":"observed","value":{"ok":True,"project":{"uuid":"other-project"}}}
+        client.invoke_script.side_effect=invoke
+        self.server._eda_client=client
+
+        reply=self.server.dispatch({"jsonrpc":"2.0","id":18,"method":"tools/call",
+            "params":{"name":"pcb_eda_import_diagnostics","arguments":{
+                "session_id":"session-exact","expected_project_uuid":"project-exact"}}})
+
+        self.assertEqual(calls,["inspect_project"])
+        self.assertIn("target_mismatch",reply["result"]["content"][0]["text"])
+
+    def test_import_diagnostics_stops_on_malformed_project_readback(self):
+        client=Mock()
+        client.invoke_script.return_value={"status":"observed","value":{"ok":True,"project":None}}
+        self.server._eda_client=client
+
+        reply=self.server.dispatch({"jsonrpc":"2.0","id":19,"method":"tools/call",
+            "params":{"name":"pcb_eda_import_diagnostics","arguments":{
+                "session_id":"session-exact","expected_project_uuid":"project-exact"}}})
+
+        client.invoke_script.assert_called_once_with(
+            "inspect_project","session-exact",{"expected_project_uuid":"project-exact"},
+            backend="cli",timeout_seconds=30
+        )
+        self.assertIn("target_mismatch",reply["result"]["content"][0]["text"])
+
+    def test_cloud_epro2_import_tool_dispatches_a_named_new_project(self):
+        service=Mock()
+        service.import_cloud_epro2.return_value={"status":"reference_project_imported","project_uuid":"project-id",
+            "project_slug":"pcb-g0-epro2-20261126","cloud_upload":True}
+        self.server._drawing_service=service
+        response=self.server.dispatch({"jsonrpc":"2.0","id":10,"method":"tools/call",
+            "params":{"name":"pcb_eda_import_cloud_epro2","arguments":{"session_id":"session-local",
+                "project_slug":"pcb-g0-epro2-20261126","project_friendly_name":"PCB G0 EPRO2 test 2026-11-26"}}})
+        service.import_cloud_epro2.assert_called_once_with("session-local","pcb-g0-epro2-20261126",
+            "PCB G0 EPRO2 test 2026-11-26")
+        self.assertIn("project-id",response["result"]["content"][0]["text"])
+
+    def test_recovered_schematic_import_tool_dispatches_exact_attempt_identity(self):
+        service=Mock()
+        service.resume_recovered_schematic_import.return_value={"status":"g0_imported_pending_independent_reopen",
+            "copy_id":"copy-id","creation_id":"creation-id","retry_allowed":False}
+        self.server._drawing_service=service
+        response=self.server.dispatch({"jsonrpc":"2.0","id":11,"method":"tools/call",
+            "params":{"name":"pcb_eda_resume_recovered_schematic_import","arguments":{
+                "copy_id":"a"*32,"creation_id":"b"*32}}})
+        service.resume_recovered_schematic_import.assert_called_once_with(copy_id="a"*32,creation_id="b"*32)
+        self.assertIn("g0_imported_pending_independent_reopen",response["result"]["content"][0]["text"])
+
+    def test_schematic_only_pcb_creation_tool_dispatches_exact_document_identities(self):
+        service=Mock()
+        service.create_empty_pcb_for_schematic_only_board.return_value={
+            "status":"empty_schematic_pcb_created","copy_id":"a"*32,"pcb_uuid":"b"*16,
+            "inventory":{"component_count":0,"net_count":0,"track_count":0,"via_count":0,"outline_count":0}}
+        self.server._drawing_service=service
+        response=self.server.dispatch({"jsonrpc":"2.0","id":12,"method":"tools/call",
+            "params":{"name":"pcb_eda_create_empty_pcb_for_schematic_only_board","arguments":{
+                "copy_id":"a"*32,"board_name":"Board1","schematic_uuid":"c"*16,"page_uuid":"d"*16}}})
+        service.create_empty_pcb_for_schematic_only_board.assert_called_once_with(
+            "a"*32,"Board1","c"*16,"d"*16)
+        self.assertIn("empty_schematic_pcb_created",response["result"]["content"][0]["text"])
 
     def test_codex_plugin_package_and_local_marketplace_agree(self):
         plugin = json.loads((ROOT / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))

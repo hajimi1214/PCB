@@ -4,7 +4,7 @@
 
 ## 1. 已读取的一手来源
 
-以下十项已实际下载并提取正文；完整来源登记、抓取时间、SHA-256、短摘录及局限见 [sources.json](sources.json)。完整页面/PDF 与提取文本留在本地 `snapshots/`，不将原厂全文按本项目许可证重新发布。
+以下列出已登记并实际读取的第一手来源；后续只追加已核实的来源版本。完整来源登记、抓取时间、SHA-256、短摘录及局限见 [sources.json](sources.json)。完整页面/PDF 与提取文本留在本地 `snapshots/`，不将原厂全文按本项目许可证重新发布。
 
 | 编号 / 来源 ID | 原始来源 | 已读取的相关位置 |
 |---|---|---|
@@ -18,6 +18,10 @@
 | R08 / `rules-ti-cn-highspeed` | [TI SCAA082A: High-Speed Layout Guidelines](https://www.ti.com.cn/cn/lit/an/scaa082a/scaa082a.pdf) | PDF pp. 8–12 串扰、回流、叠层、连续地；pp. 13–18 去耦、过孔、时钟 |
 | R09 / `rules-st-an4879` | [ST AN4879 Rev 13: Introduction to USB hardware and PCB guidelines using STM32 MCUs](https://www.st.com/resource/en/application_note/dm00296349-usb-hardware-and-pcb-guidelines-using-stm32-mcus-stmicroelectronics.pdf) | PDF pp. 8–11 ESD/供电与去耦；pp. 14–19 角色/PHY；p. 22 FAQ；pp. 25–26 修订 |
 | R10 / `rules-adi-mt094` | [ADI MT-094: Microstrip and Stripline Design](https://www.analog.com/media/en/training-seminars/tutorials/MT-094.pdf) | PDF pp. 1–2 传输线与模型假设；pp. 3–5 微带/对称带状线；p. 6 四层/内嵌取舍 |
+| R11 / `rules-jlc-impedance-stackup-recheck-2026-12-01` | [JLCPCB Controlled Impedance PCB Layer Stackup live recheck](https://jlcpcb.com/impedance) | 2026-12-01 live HTML；四层型号清单及 7628/3313 介质示例 |
+| R12 / `rules-onsemi-ncp1117-thermal-datasheet` | [onsemi NCP1117 datasheet](https://www.onsemi.com/download/data-sheet/pdf/ncp1117-d.pdf) | PDF pp. 2, 9–10：SOT-223 热参数、电容要求与散热计算限制 |
+| R13 / `rules-jlc-impedance-calculator-guide-2026-12-02` | [JLCPCB User Guide to the Impedance Calculator](https://jlcpcb.com/help/article/user-guide-to-the-jlcpcb-impedance-calculator) | 输入定义、NP-155F 假设、参考值与订板选材限制 |
+| R14 / `rules-jlc-impedance-calculator-rp2040-7628-2026-12-02` | [JLCPCB Impedance Calculator](https://jlcpcb.com/pcb-impedance-calculator) | 公开计算器对明确四层 7628 假设的 USB 90 Ω 线宽/线距结果 |
 
 TI 美国站和 Microchip 的若干请求连接失败；没有将这些失败请求作为读过的证据。TI 中国官方域名的 SCAA082A 已成功取得；早期失败记录另存 `fetch_results.json`。本次新增的两份 PDF 来自 ST/ADI 官方域名；另一些 TI 候选未获取正文，不计为已读取规则。文档身份须核实首页/版本，不能只凭 URL 的描述文字。本次 PDF 为文字提取，未根据图形比例猜测距离。
 
@@ -38,6 +42,8 @@ TI 美国站和 Microchip 的若干请求连接失败；没有将这些失败请
 **方案 B：L1 信号，L2 GND，L3 电源，L4 信号。** 它能提供电源分配，但 L4 邻近参考往往是 L3；多电源切分、铜区边界和反焊盘可能破坏 L4 关键网络的回流。不能只检查“存在一层 GND”就通过。关键线尽量留在有完整地参考的层；确需变换参考时，应逐一审查返回路径和电源/地之间的交流耦合条件。两个同名网络的几何距离近，也不能替代实际电连接。
 
 R02 列出的 `JLC04161H-3313`、`JLC04161H-1080` 等说明，同为四层板也有不同介质、厚度及铜厚。应先确认实际订单叠层，再确定层分配和阻抗几何。网页默认显示值不能充当用户订单。插件输出应保存所选叠层标识、日期、各介质厚度、铜厚、材料/介电参数和阻焊参数。[R02；R08 pp. 9–12]
+
+2026-12-01 重新抓取 JLCPCB 官方阻抗页，当前页面显示 18 个不同的四层阻抗叠层型号。示例 `JLC04161H-7628` 为 7628*1、0.21040 mm prepreg 与 1.065 mm core；`JLC04161H-3313` 为 3313*1、0.09940 mm prepreg 与 1.265 mm core。两者外层铜均显示 0.035 mm、内层铜均显示 0.0152 mm，但介质距离差异会改变阻抗几何。该页没有标出本项目应选的订单结构，不能据此选择目标线宽或宣称阻抗已核算。[R11]
 
 ### 3.2 必须检查的几何事实
 
@@ -69,6 +75,8 @@ R06 的重点是局部高频电流回路和连接寄生。评价“去耦靠近 
 
 开关电源应从目标器件数据手册/评估板提取高 di/dt 回路、输入去耦、SW 节点、反馈和补偿禁布条件。R05 能支持“回路/参考平面中断会增加噪声”的机理，但不能替代目标稳压器布局和热参数。电源走线宽度需输入铜厚、电流、温升和允许压降；不要用制造最小宽度决定载流能力。
 
+本案例 U1 为 `NCP1117ST33T3G` SOT-223。R12 p.2 的 `RθJA=160 °C/W` 明确基于 minimum-size pad，`RθJC=15 °C/W`；p.10 给出 `PD=(TJ(max)-TA)/RθJA` 并说明热阻随 PCB 铜图形、相邻热源和气流显著变化。该器件层级的温限和热阻不能直接转换成目标板热通量或布局距离。还需负载电流、输入电压、环境温度、实际铜面积/叠层、气流/外壳和设计方接受的温升，并对成品测试量化。[R12]
+
 ## 6. 差分、阻抗、时序和串扰
 
 - **先确认接口。** USB、CAN、RS-485、以太网、LVDS 等具有不同速率、终端、共模和保护条件；网络名包含 `_P/_N` 只是候选识别，不能自动套同一阻抗。
@@ -83,7 +91,7 @@ R06 的重点是局部高频电流回路和连接寄生。评价“去耦靠近 
 
 装配检查单独包含：器件库引脚号、焊盘与数据手册 land pattern 一致；1 脚、极性、二极管/LED/电容方向；BOM 与 CPL 的参考编号、数量、器件面、角度和坐标；面向板外的接口；是否需工艺边/基准点；对应 Economic 或 Standard 服务能力。R03 明确有服务档位差异，不能把一列能力搬给另一列。
 
-热设计必须补齐目标 MCU、稳压器、功率器件的数据手册及封装应用说明。需要检查裸露焊盘网络、铜连接、热过孔工艺、阻焊/钢网开窗和焊料流失风险；这些规则不能从外观相似封装推断。现有来源不足以给出特定器件的热过孔阵列、钢网开口比例或允许结温；这些参数保留 `unknown`，等待具体芯片与热条件。没有热仿真/测温，不写“散热已通过”。
+热设计必须补齐目标 MCU、稳压器、功率器件的数据手册及封装应用说明。需要检查裸露焊盘网络、铜连接、热过孔工艺、阻焊/钢网开窗和焊料流失风险；这些规则不能从外观相似封装推断。R12 p.9 对 NCP1117 要求最少输出电容 4.7 µF 并给出 ESR 条件；p.2 的 SOT-223 热阻基于特定最小焊盘条件，p.10 明确热阻随 PCB 铜图形、附近热源和气流变化。RP2040 案例 BOM 中标称 10 µF 的电容不能单独证明实际有效容量/ESR，最小焊盘热阻也不能替代目标板热分析。当前缺少负载、环境、铜面积、叠层和外壳条件，板级温度和 PI 仍为 `unknown`。没有热仿真/测温，不写“散热已通过”。
 
 高压绝缘爬电/电气间隙也不能等同普通 PCB 最小线距。第一阶段范围为低压 MCU 控制板；出现市电、隔离、高能量回路时需单独收集适用标准、环境和器件隔离资料，不能沿用普通 GPIO 的规则。
 
@@ -122,6 +130,12 @@ R09 为 ST AN4879 Rev 13（October 2026）。其 USB profile 包含准确 MCU/PH
 
 R09 不提供本项目可直接复用的通用 TVS 距离、地过孔距离、机壳返回、走线宽度或眼图通过证据。这些需保护器件手册、具体接口/产品规范、实际叠层与分析/测试补齐。
 
+## RP2040 软件场景电流与目标热/PI边界
+
+RP2040 官方数据手册 Release 13 于 2026-11-19 构建。PDF pp.599–600 的 Table 658 列出四种指定软件情景的数秒平均芯片电源轨电流。BOOTSEL active 给出 DVDD typical/max average 9.4/14.7 mA、IOVDD 1.2/4.3 mA、USB_VDD 1.4/2.0 mA。表中 typical 对应典型器件、室温和标称电压，maximum 对应极端温度/电压下的器件样本，仍是数秒平均值。它不构成RP2040电源脚的瞬态负载或全板预算，不能补上R3/S1挑战缺失的固件工作模式、外接Flash/扩展Header负载、目标纹波、机壳散热和环境温度。
+
+资料本身的使用条款限定为与Raspberry Pi产品共同使用，且PDF标注CC BY-ND 4.0。本快照仅用于当前RP2040产品挑战，不将文字或图表改编发布，也不把数值转为通用MCU规则。该资料未改变热/PI硬门槛状态。来源、哈希、页码证据和许可边界见 [rules-rp2040-datasheet-release13-2026-12-02](sources.json)。
+
 ## 11. 阻抗模型、参考平面与四层取舍
 
 R10 为 ADI MT-094 Rev 0（January 2009）。p.1 用最快实际边沿与单程传播延时提示传输线分析的必要性；这是筛查启发，不是自动加终端的决定，也不是按名义时钟划分高低速。教材长度/边沿经验比或线宽示例不作为新板硬阈值。
@@ -131,6 +145,12 @@ p.2 把地或电源作参考的前提写成大面积、低阻抗并处于交流�
 pp.2–5 明确阻抗闭式公式是近似，准确度随几何、目标阻抗和模型变化；计算记录应包含结构、输入、单位、模型版本和适用范围，接受进一步分析/测试/板厂确认。不能把文本提取中的公式自动写成求解程序或生产验收器。
 
 p.6 的外层和内嵌信号比较涵盖屏蔽/辐射、测量调试和去耦的取舍，不证明一个固定四层层序适用于所有 MCU。R10 与现有 R06 去耦机理共同支持按完整电流回路选择布局，而不是追求更多内嵌线或仅优化线长。当前没有目标板阻抗、SI/PI、EMI 或 DRC 通过结论。
+
+### 3.3 JLCPCB 公开计算器对明确 7628 四层假设的 USB 估算
+
+2026-12-02 通过 JLCPCB 官方计算器 UI 记录一组条件性挑战参数：Rigid、4 层、finished-thickness 输入 1.6 mm、内铜 0.5 oz、外铜 1 oz，90 Ω `Differential Pair (Non coplanar)`，信号在 L1、参考层 L2、线间距 0.15 mm（5.9055 mil 输入）。在结果页选择 `JLC04161H-7628 (Standard)` 后，页面显示 finished thickness 1.59 mm ±10%、7628 RC49% 0.2104 mm prepreg、1.065 mm core、外铜 0.035 mm、内铜 0.0152 mm，并为 90 Ω 计算 9.74 mil（0.247396 mm）线宽及 5.91 mil 显示线距。完整输入和读回字段记录于 `jlc-impedance-calculator-result-2026-12-02.json`，来源页与指南快照为 `jlc-impedance-calculator-page-2026-12-02.html`、`jlc-impedance-calculator-guide-2026-12-02.html`。[R13；R14]
+
+该结果可作为算法挑战的、来源明确的条件性 7628 栈层几何假设，避免把 1 mm 双层 RP2040 指南示例直接移植到四层模型。它不是当前订单叠层、板厂阻抗签核、实测阻抗或目标板 SI 结果。官方指南指出 4–8 层计算采用 Nan Ya Plastics NP-155F，并要求下单时选择正确材料才能让计算参数准确；指南还说明计算值仅供参考并可能调整。所选标准模型标称成品厚度为 1.59 mm ±10%，与计算输入 1.6 mm 的名义值略有差异。应用该结果还要求目标 L2 真正提供连续的地参考，以及具体走线几何符合其模型。[R13；R14]
 
 ## 追加：R11 / rules-adi-mt100 原型与布局迁移
 

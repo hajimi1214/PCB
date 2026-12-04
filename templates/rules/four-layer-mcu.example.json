@@ -1,0 +1,90 @@
+{
+  "pack_id": "pcb-four-layer-mcu-example",
+  "version": "1.0.0",
+  "source": {
+    "source_id": "project-scope",
+    "uri": "docs/scope.md",
+    "locator": "First validation board, four copper layers",
+    "authority": "User-confirmed project scope"
+  },
+  "constraints": [
+    {
+      "rule_id": "project.board.has-four-copper-layers",
+      "title": "The selected validation board has four copper layers",
+      "class": "hard",
+      "target_type": "board",
+      "predicate": {
+        "path": "enabled_copper_layer_count",
+        "operator": "eq",
+        "value": 4,
+        "unit": "count"
+      },
+      "source": {
+        "source_id": "project-scope",
+        "uri": "docs/scope.md",
+        "locator": "First validation board",
+        "authority": "User-confirmed project scope"
+      },
+      "validator_id": "ir.board.enabled-copper-layer-count",
+      "validator_version": "1"
+    },
+    {
+      "rule_id": "jlcpcb.multilayer-1oz.minimum-trace-width",
+      "title": "Minimum trace width for the cited multilayer 1 oz capability",
+      "class": "conditional",
+      "target_type": "trace",
+      "applies_if": [
+        {
+          "path": "manufacturing.stackup_confirmed",
+          "operator": "eq",
+          "value": true
+        },
+        {
+          "path": "manufacturing.layer_count",
+          "operator": "gte",
+          "value": 3,
+          "unit": "count"
+        },
+        {
+          "path": "manufacturing.copper_weight_oz",
+          "operator": "eq",
+          "value": 1,
+          "unit": "oz"
+        }
+      ],
+      "predicate": {
+        "path": "width",
+        "operator": "gte",
+        "value": 0.09,
+        "unit": "mm"
+      },
+      "source": {
+        "source_id": "rules-jlc-capabilities",
+        "uri": "https://jlcpcb.com/capabilities/pcb-capabilities",
+        "locator": "Circuit, multilayer 1 oz track width and spacing",
+        "authority": "JLCPCB manufacturing capability page",
+        "retrieved_at": "2026-11-21T08:09:03+00:00",
+        "source_sha256": "c202f6dec766bb6f889e22f42d0cecda0a4920a5157405f6a8f3c0c0d70d6a0c"
+      },
+      "validator_id": "geometry.trace-width",
+      "validator_version": "1",
+      "rationale": "Manufacturing capability boundary. Do not use this value as a current-carrying design target."
+    },
+    {
+      "rule_id": "optimization.minimize-vias",
+      "title": "Minimize via count after hard electrical and manufacturing constraints pass",
+      "class": "objective",
+      "target_type": "board",
+      "objective_metric": "routing.via_count",
+      "direction": "minimize",
+      "source": {
+        "source_id": "project-scope",
+        "uri": "docs/field-guide.md",
+        "locator": "Constraint priority and bounded layout strategy",
+        "authority": "Project engineering method"
+      },
+      "validator_id": "metrics.via-count",
+      "validator_version": "1"
+    }
+  ]
+}

@@ -61,11 +61,12 @@ const digestBytes = async data => {
 };
 const netlistSha256 = await digestBytes(bytes);
 const afterNetlistSource=await readSource();
-if (afterNetlistSource !== before) return fail("target_mismatch","PCB source changed while obtaining native netlist.",{
+if (afterNetlistSource !== before) return fail("target_mismatch","Focused document source changed while obtaining native netlist.",{
   source_before_bytes:new TextEncoder().encode(before).length,source_after_bytes:new TextEncoder().encode(afterNetlistSource).length,
   source_before_sha256:await sourceDigest(before),source_after_sha256:await sourceDigest(afterNetlistSource)
 });
 if (!await guard()) return fail("target_mismatch","Focus changed before netlist save.");
+const sourceDocumentSha256 = await sourceDigest(before);
 const saved = await api.sys_FileSystem.saveFileToFileSystem(args.artifact_path,file);
 if (saved !== true) return fail("rejected","Native netlist file save was not confirmed.");
 if (!await guard() || await readSource() !== before) return fail("target_mismatch","PCB source/focus changed during netlist save.");
@@ -73,6 +74,8 @@ const result = {
   ok: true, status: "observed", read_only: true, project_uuid: args.expected_project_uuid,
   document_uuid: current.uuid, pcb_uuid: board.pcb.uuid, schematic_uuid: board.schematic?.uuid,
   kind: isPcb ? "pcb" : "schematic", units: isPcb ? "mil" : "10mil",
+  editor_version: has("sys_Environment", "getEditorCurrentVersion") ? api.sys_Environment.getEditorCurrentVersion() : null,
+  captured_at_utc: new Date().toISOString(), source_document_sha256: sourceDocumentSha256,
   native_netlist: {format: "JLCEDA", sha256: netlistSha256, bytes: file.size, artifact_path: args.artifact_path},
   limitation: "Native declarations only. Schematic-to-PCB equivalence, same-document content revision consistency, and physical copper connectivity have not been verified."
 };
@@ -101,10 +104,14 @@ if (isPcb) {
       if (!await guard()) return fail("target_mismatch", "Focus changed during physical-pad reads.");
       if (!Array.isArray(physical)) return fail("unsupported", "Unexpected physical pad response.");
       rows.push({primitive_id: id, designator: read(c,"getState_Designator"),
-        footprint: read(c,"getState_Footprint"), x: read(c,"getState_X"), y: read(c,"getState_Y"),
+        device: read(c,"getState_Component"), footprint: read(c,"getState_Footprint"),
+        x: read(c,"getState_X"), y: read(c,"getState_Y"),
         layer: read(c,"getState_Layer"), rotation: read(c,"getState_Rotation"), physical_pad_count: physical.length});
-      for (const p of physical) pads.push({component_id: id, primitive_id: read(p,"getState_PrimitiveId"),
-        pad_number: read(p,"getState_PadNumber"), net: read(p,"getState_Net"),
+      for (const p of physical) pads.push({component_id: id, parent_component_id: read(p,"getState_ParentComponentPrimitiveId"),
+        primitive_id: read(p,"getState_PrimitiveId"), pad_number: read(p,"getState_PadNumber"),
+        net: read(p,"getState_Net")??null, pad_type: read(p,"getState_PadType"),
+        pad_shape: read(p,"getState_Pad")??null, hole: read(p,"getState_Hole"),
+        metallization: read(p,"getState_Metallization"), special_pad: read(p,"getState_SpecialPad")??null,
         x: read(p,"getState_X"), y: read(p,"getState_Y"), layer: read(p,"getState_Layer")});
     }
     pads.sort((a,b) => `${a.component_id}/${a.primitive_id}`.localeCompare(`${b.component_id}/${b.primitive_id}`));
@@ -122,6 +129,41 @@ if (isPcb) {
     result.layers=allLayers.filter(layer=>copperTypes.has(layer.type)&&layer.layerStatus!==0)
       .map(layer=>({id:layer.id,name:layer.name,type:layer.type,layer_status:layer.layerStatus,locked:layer.locked}));
   } catch (_) { return fail("unsupported", "PCB primitive response does not match the documented getter contract."); }
+} else {
+  if (!has("sch_PrimitiveComponent", "getAll"))
+    return fail("unsupported", "Schematic component read is absent.");
+  const readSchematic=(object,name)=>{
+    if(typeof object?.[name]!=="function")throw new Error(`UNSUPPORTED_SCHEMATIC_GETTER:${name}`);
+    return object[name]();
+  };
+  if (!await guard()) return fail("target_mismatch", "Focus changed before schematic pin reads.");
+  const schematicComponents=await api.sch_PrimitiveComponent.getAll();
+  if (!await guard()) return fail("target_mismatch", "Focus changed during schematic component reads.");
+  if (!Array.isArray(schematicComponents)) return fail("unsupported", "Schematic component response is not an array.");
+  let schematicReadStage="component-list";
+  try {
+    const pins=[];
+    for (const component of schematicComponents) {
+      schematicReadStage="component-pin-methods";
+      if (typeof component?.getAllPins!=="function") return fail("unsupported", "Schematic component pin read is absent.");
+      schematicReadStage="component-identity";
+      const designator=readSchematic(component,"getState_Designator");
+      const componentId=readSchematic(component,"getState_PrimitiveId");
+      schematicReadStage="component-pin-list";
+      const componentPins=await component.getAllPins();
+      if (!await guard()) return fail("target_mismatch", "Focus changed during schematic pin reads.");
+      if (!Array.isArray(componentPins)) return fail("unsupported", "Schematic pin response is not an array.");
+      for (const pin of componentPins) {
+        schematicReadStage="pin-state";
+        pins.push({component_id:componentId,designator,
+          primitive_id:readSchematic(pin,"getState_PrimitiveId"),number:readSchematic(pin,"getState_PinNumber"),
+          name:readSchematic(pin,"getState_PinName"),no_connected:readSchematic(pin,"getState_NoConnected")??null});
+      }
+    }
+    result.schematic_pins=pins;
+    result.pagination={schematic_component_count:schematicComponents.length,schematic_pin_count:pins.length};
+  } catch (error) { return fail("unsupported", "Schematic pin response does not match the documented getter contract.",
+    {diagnostic:{stage:schematicReadStage,error_name:error?.name??null,error_message:String(error?.message??error).slice(0,240)}}); }
 }
 if (!await guard()) return fail("target_mismatch", "Focus changed during export; discard this observation.");
 return result;

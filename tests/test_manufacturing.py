@@ -65,5 +65,21 @@ class ManufacturingValidationTests(unittest.TestCase):
         path.write_bytes(b'\xff\xfe'+'Reference\tX\tY\tRotation\tLayer\nU1\t1\t2\t0\tTop\nU1\t2\t3\t90\tBottom\n'.encode('utf-16le'))
         with self.assertRaises(ManufacturingError):validate_pick_and_place_tsv(path)
 
+    def test_pick_and_place_accepts_jlc_mm_suffix_and_single_letter_sides(self):
+        path=self.root/'PickAndPlace.tsv'
+        path.write_bytes(b'\xff\xfe'+('Designator\tMid X\tMid Y\tRotation\tLayer\n'
+            'M1\t6.5mm\t2.8mm\t0\tT\nR60\t2.413mm\t16.002mm\t90\tB\n').encode('utf-16le'))
+        result=validate_pick_and_place_tsv(path)
+        self.assertEqual(result['coordinate_units'],'mm')
+        self.assertEqual(result['component_count'],2)
+
+    def test_pick_and_place_rejects_mixed_coordinate_units_and_linear_rotation_units(self):
+        path=self.root/'PickAndPlace.tsv'
+        header='Reference\tX\tY\tRotation\tLayer\n'
+        path.write_bytes(b'\xff\xfe'+(header+'U1\t1mm\t2mil\t0\tT\n').encode('utf-16le'))
+        with self.assertRaises(ManufacturingError):validate_pick_and_place_tsv(path)
+        path.write_bytes(b'\xff\xfe'+(header+'U1\t1mm\t2mm\t90mm\tT\n').encode('utf-16le'))
+        with self.assertRaises(ManufacturingError):validate_pick_and_place_tsv(path)
+
 
 if __name__=='__main__':unittest.main()

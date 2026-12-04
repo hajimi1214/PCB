@@ -6,7 +6,7 @@
 
 ### Raspberry Pi RP2040 Minimal Design Example R3
 
-官方设计包：<https://datasheets.raspberrypi.com/rp2040/Minimal-KiCAD.zip>。实际下载约 814 KB 的压缩包，仅解包原理图、PCB、工程配置和许可证；没有解包或查看附带 PDF、BOM。该包的当前源文件具有以下可复核内容：
+官方设计包：<https://datasheets.raspberrypi.com/rp2040/Minimal-KiCAD.zip>。本地副本包括 KiCad 原理图、PCB、工程设置、许可证、BOM 和一页原理图/BOM PDF。该包的当前源文件具有以下可复核内容：
 
 - PCB 标题 `RP2040 Minimal Design Example`，版本 R3，日期 `2026-07-03`。
 - 生成器 KiCad `10.0`，PCB 文件版本 `20260206`；板厚 `1 mm`。
@@ -17,6 +17,28 @@
 - U3 的焊盘号 57 有多个物理实现，同接 GND。一个逻辑引脚可能对应多个物理焊盘，不能要求每个“位号+焊盘号”只出现一次。
 
 依据：[case-rp2040-pcb]、[case-rp2040-schematic]、[case-rp2040-project]。提取详情保留 `snapshots/hardware-extract-rp2040.json`；可用 [inspect_hardware.py](inspect_hardware.py) 重算。
+
+### J1 Micro-USB 连接器机械图
+
+公开挑战 BOM 将 J1 标为 Amphenol 10103594-0001LF。取得该料号的 Amphenol/FCI Rev A 机械图后，核对了产品号、推荐 PCB 焊盘图形和 `PCB END` 基准。图中的信号端子间距 0.65 mm、宽 0.40 mm、长 1.75 mm，与哈希绑定布局输入中 J1 的五个信号焊盘逐项吻合。该图补足了封装和板端基准证据，但没有完整插头插入净空、外壳边界、装配旋转范围或四个安装孔相对机壳基准，仍不能据此签核布局朝向或机械适配。[case-amphenol-10103594-mechanical-drawing]
+
+2026-12-01 对当前 LCSC 料号页做在线复核，页面仍链接相同一页 2010 Rev A 图纸，下载文件 SHA-256 与本地注册快照完全相同，没有找到更新的制造商托管图纸。[case-amphenol-10103594-product-page]
+
+J1 的精确 KiCad 封装在 `Cmts.User` 层包含名为 `PCB Edge` 的文字和一条从 (-3.5, 1.7) mm 到 (3.5, 1.7) mm 的局部直线。当前放置引擎从封装中提取该基准并按封装焊盘位置推导板内侧。受控放置实验把 Amphenol 推荐 PCB 图纸标注的 ±0.05 mm 模式公差解释为该线与直板边的对齐公差。该数值是本案例的条件性机械约束，仍需结合图纸版本和机壳装配资料复核。独立几何检查允许连接器 courtyard 从该边按实际封装局部外伸，同时检查其余封装边界仍在板内。该约束不提供插头或机壳插入净空，也不确定四个安装孔的机壳基准。
+
+对 R3/R4 到 RP2040 USB 数据端点的 Pad 级软关系做同 seed 权重扫描后，weight 3 能缩短该端点距离，但会增加 HPWL/拥塞代理。该单案例结果保留为诊断，不晋升为默认策略，也不能替代 USB 阻抗/路由验证。[rp2040-usb-endpoint-relation-weight3]
+
+Raspberry Pi 官方《Hardware design with RP2040》指南补充了芯片专用布局建议。2.1.2 节建议每个 RP2040 电源脚使用 100 nF 去耦并靠近供电脚，同时展示因 QFN 扇出而合并相邻引脚电容的设计权衡。2.1.3 节要求 VREG_IN 与 VREG_OUT 附近分别放置 1 μF 电容，并满足电容 ESR 条件。2.3 节建议保持 XIN/XOUT 晶体回路短，并说明推荐 ABM8-272-T3 及其负载电容/驱动限制。2.4.1 节建议 R3/R4 27 Ω 串联终端靠近 RP2040。当前输入已有原理图注记产生的软关系。现将这些电阻的关系锚到电阻芯片侧 pad 与精确 USB_DP/USB_DM Pin pad，而非元件中心。它们仍是软目标，没有从“close”推导硬距离。该指南的 90 Ω 估算只针对 1 mm 板、0.8 mm 线宽、0.15 mm 线距且下方全程为连续地的示例，因此不作为 4 层目标板的阻抗签核或布线硬规则。完整来源元数据见 [case-rp2040-hardware-design-guide]。
+
+### 公开机械资料范围复核
+
+Raspberry Pi 官方指南 Figure 11 在印刷页 13 展示 Minimal R3 原理图和四个安装孔标注 `FD2.75mm / SM3.15mm / KO6mm`，未给安装孔中心、板框机械尺寸或机壳基准。印刷页 14 明确该 Minimal 示例是双层、只在顶面放置器件。指南印刷页 29 的 USB 下方钻孔和铜 keepout 说明针对 Pico/Pico W 模组载板，不能套到独立 Minimal R3/S1 板。ZIP 中的同名单页 PDF 也是原理图/BOM，没有补充机械图。[case-rp2040-hardware-design-guide] [case-rp2040-pcb]
+
+Samtec 当前 TSW 产品页确认 BOM 中 J2 的 2 针单排与 J3/J4 的 36 针双排 `.100 in` 通孔料号，列出系列 post/OAL 产品属性及候选 mating-product 型号。BOM 没有指定实际配套插座、电缆或机壳。官方 Series Print 和产品规格里的工程使用限制未获书面许可前，不将其中的几何或配合尺寸转为当前板硬约束。[case-samtec-tsw-102-07-g-s-product-page] [case-samtec-tsw-118-07-l-d-product-page] [case-samtec-tsw-series-product-spec-restricted]
+
+因此，公开来源可以进一步确认板上封装与连接器器件身份，但仍没有完整插入空间、安装孔机壳坐标、外部装配朝向或当前四层目标叠层/USB 阻抗、热和 PI 签核资料。公开资料检索没有消除这两个未知硬约束组。
+
+同一输入、seed 和预算下，只把 R3/R4 这两条 Pad-anchored 软关系权重从 1 提到 3，会把两组候选的四个 USB 芯片侧端点距离都缩短，但使 HPWL 和拥塞代理恶化。这个单板结果仅证明权重可控地影响搜索，不支持提高默认权重，也不证明可布通。[rp2040-usb-endpoint-relation-weight3]
 
 包内许可证为 MIT，`Copyright (c) 2026 Raspberry Pi Ltd`，并声明参考设计和尺寸不作保证，实际封装/尺寸需对照厂商资料与实物核验。[case-rp2040-license]
 
@@ -103,6 +125,18 @@ tscircuit 以 React/TypeScript 表达元件、pin 与 net；README 给出预览�
 | 多层源格式解析 | HackRF KiCad 20211014 四铜层文件，C1F/C2/C3/C4B 映射 | 解析为 F.Cu/In1.Cu/In2.Cu/B.Cu，统计实际内层 segments/zones 与层名/Net 一致；不能将源板上的堆叠厚度默认为订单栈叠 |
 | Eagle 实际层数 | Adafruit STM32F405 `.brd`，`layerSetup=(1*16)` | 识别为仅 1/16 层实际铜走线的两层板，证明不能将 16 这个 Eagle 层范围误读成 16 层制造叠层 |
 
+### OpenEMG 公共 Pro 工程候选预检
+
+依据固定 commit 的 OpenEMG 上游 README、硬件许可证、AFE 工程说明和 enclosure 说明快照：[case-openemg-project-readme]、[case-openemg-hardware-license]、[case-openemg-afe-project-readme]、[case-openemg-enclosure-readme]、[case-openemg-pro-epro2-artifact]。公开发布了 EasyEDA Pro `.epro2` 双板归档、四层 AFE KiCad 转换工程、制造文件和硬件许可。上游 README 将主控板标注为 6 层、AFE 标注为 4 层，并报告设计/人工审核状态；这些声明不替代本项目自己的连接、机械和几何预检。
+
+固定 commit 的 `.epro2` ZIP CRC 检查通过。解析器对 Pro 日志中的裸空 PAD_NET payload 曾报错；将其保留为显式空字符串 tombstone 候选后，归档可解析，并把 2,729 条同类历史记录合并为一条警告。后续对当前 COMPONENT、实例 Footprint UUID、Footprint PAD primitive ID 与 PAD_NET composite ID 的精确关联识别出 stale 空网 PAD_NET。1,541 项旧 orphan 结构错误已通过 active/stale 区分修复，且未丢弃任何原生记录。未匹配的非空网 PAD_NET 保持活动并导致结构错误，缺失 PAD number 仅从完全匹配的 Footprint PAD primitive ID 解析。
+
+OpenEMG 的 .epro2 当前生成 72,649/72,649 记录保留通过、PCB-IR structural error 为 0。6 层主板当前有128个组件、429个活动物理 Pad；4层 AFE 有150个组件、561个活动物理 Pad。六层板 1,359 条 raw PAD_NET 中930条被留作 stale 空网历史项；AFE 2,628 条中2,067条为 stale 空网项。AFE 的 schematic-to-PCB 声明比较仍 partial，16个原理图 Pin 未决，23个键存在歧义，并有674个连接分区冲突。实例身份比较的150个 Unique ID 和 Device UUID 均匹配；36个 Footprint instance UUID 与原理图声明不同，需要器件 Pin-to-Pad crosswalk 源来作最终解释。未经证实的映射未用于修复连接，也未生成布局输入或候选。当前哈希绑定分析见忽略目录 `local/board-challenges/analysis/openemg-v001-dualboard-padnet-reconciled-preflight-v7-2026-11-29.json` 与 AFE 分区记录。
+
+KiCad AFE 转换版的 150 个板上器件有 16 个逻辑 Pin 缺少 Net 且无显式 No-Connect。PCB 对照仍有 150 个 SCH/Board 器件身份差异、150 个 Footprint 身份差异和 7,393 项 Net 差异；150 个 Footprint 均没有当前提取器能识别的 courtyard。主控 KiCad 转换版还存在 37 个未决 Pin 和开口 Edge.Cuts 边界。它们不能作为当前 G1 placement input。哈希绑定聚合预检和完整诊断仅保存在 ignored `local/board-challenges/analysis/openemg-v001-dualboard-preflight-v2-2026-11-29.json`。
+
+官方 Pro 本地归档转换动作要求 blank 且 half-offline/offline 的 Pro session。当前空白 headless session 的固定动作返回 `online=true`，因此在读取归档前拒绝导入，EPRJ3 目标目录不存在。结果记为 `precondition_failed_no_project_created`，`retry_allowed=true`，归档未上传账户。只有把 Pro session 切换到要求的本地模式后，才能继续检查 Pro 实际导入的双板网表、Device/Footprint 绑定及独立副本布局能力。
+
 比较指标应至少分别记录：引脚级网络一致性、未连线/短路数量、DRC 违规与已批准豁免、关键约束覆盖率、证据来源、人工返工量。线长/过孔数量属于质量指标，不足以替代电气和制造约束。高质量通过不能仅由“线都连上了”决定。
 
 ## 5. 本阶段留下的问题
@@ -116,3 +150,29 @@ tscircuit 以 React/TypeScript 表达元件、pin 与 net；README 给出预览�
 ## 来源索引
 
 各 `[case-…]` 为 [sources.json](sources.json) 中唯一 ID。该文件逐条记录实际快照路径、原始 URL、SHA-256、抓取时间、具体主张和局限；案例计数可用 [inspect_hardware.py](inspect_hardware.py) 在本地快照上重算。完整下载文本位于 `snapshots/`，缺少快照的全新克隆仍可通过这些 URL 和内容哈希核对资料来源。
+
+### Samtec TSW 连接器资料使用范围
+
+RP2040 BOM 将 J2 列为 Samtec TSW-102-07-G-S，将 J3/J4 列为 TSW-118-07-L-D。对应 Samtec 官方产品页只用于核对料号。Samtec SSW/TSW 系列规格书第 6 页限制该资料作工程、制造或其他项目用途，除非获得书面许可。该 PDF 仅本机留存为许可限制记录，未将尺寸、配合公差或机械性能用于 G1 求解器、规则包或候选晋级。
+
+连接器外部配合件、插入/电缆空间、机壳净空、安装孔与机壳基准以及整板装配朝向仍未知。允许用于当前案例几何提取的焊盘和 courtyard 继续来自 MIT 许可的 Raspberry Pi/KiCad 源工程，并只描述板上 footprint 几何。该来源不能替代外部配合和机壳约束。记录为 [case-samtec-tsw-102-07-g-s-product-page]、[case-samtec-tsw-118-07-l-d-product-page] 和受限的 [case-samtec-tsw-series-product-spec-restricted]。
+
+对哈希绑定输入中的源 PCB 局部 geometry 独立汇总后，J2 为两个 plated through-hole Pads，courtyard 为 5.08 × 2.54 mm；J3/J4 各为 36 个 plated through-hole Pads，courtyard 为 45.72 × 5.08 mm。该观察只验证板上 footprint，未把焊盘号阵列推断成用户未指定的 mating connector 方向。详细摘要与源哈希位于 ignored `local/board-challenges/analysis/rp2040-connector-footprint-source-audit-2026-11-29.json`。
+
+### AgentDeck V1 RP2040 机械资料补充候选 — 2026-12-02
+
+固定上游提交 `3fe3ce7d8ace344d536a906a8daf48a3563e52d6` 提供 95 × 95 mm 四层 RP2040 控制板、KiCad 原理图/PCB/工程、参数化外壳生成器、STL 与 Blender 组装模型。设计说明给出四层用途、1.6 mm 板厚、四个 M2.5 安装点和 3.0 mm 无铜净空。外壳生成器还记录了板到外壳壁的装配间隙与 USB-C 插头/线缆余量模型。参考资料只作为机械挑战候选，没有将原 PCB 的元件摆位或走线交给布局优化器。
+
+该项目比当前 RP2040 Minimal R3 多提供了外壳和插头配合意图，但其配合仅通过 Blender 检查，外壳尚未打印或实物装配。USB 目标 90 Ω 在设计说明中被标为 1.6 mm 板上的已知阻抗折衷，未见完整压合参数、受控阻抗证明、热/PI 验收目标或板级测试。硬件和外壳按 CERN-OHL-S-2.0，文档按 CC-BY-4.0，软件按 MIT；第三方封装、3D 模型与厂商资料需分别遵循其许可。因缺少物理验证且原理图到板级映射还需独立确认，它只作为补充研究候选，不替换当前活动挑战。来源为 [case-agentdeck-v1-readme]、[case-agentdeck-v1-design]、[case-agentdeck-v1-enclosure-generator]、[case-agentdeck-v1-license-scope] 与 [case-agentdeck-v1-hardware-license]。
+
+### Koppar LTE Modem 四层 RP2040 补充挑战 — 2026-12-02
+
+固定上游提交 112cc3e7b8e837dd3ebaec7917814ccd45ad42df 的 README、设计 Review、CERN-OHL-P v2 LICENSE 和 KiCad 文件清单已哈希登记。README 描述 85 × 65 mm 的四层 KiCad 10 RP2040 控制板，指定 JLC04161H-3313、1.6 mm 为其制造场景，并报告 Rev B 已制造、组装和功能 bring-up。Review 记录 USB 90 Ω 类差分对、按该叠层估算的天线馈线阻抗、SIM 卡口的板边方向以及约 2 A 发射脉冲供电需求。这些是该项目条件下的作者资料和测量记录，不能直接作为当前挑战的工艺或器件规则。
+
+README 引用 LCSC/EasyEDA 上的 USB-C 和 nano-SIM 3D 模型，文件没有包含在 KiCad 源树中，第三方使用条款需单独核实。仓库没有外壳 CAD、板到机壳基准、完整线缆/天线访问包络、温升测试或 PI 验收目标。Review 的早期 bring-up 记录写明该阶段尚未装 EC25 模块，后续 README 报告了模块安装后的功能测试，两个状态按日期分别保留。该来源没有 JLCEDA Pro Device/Footprint/Pin-to-Pad 交叉映射。
+
+kicad-source-manifest.json 仅保存固定 commit 下 KiCad 源文件路径、大小和流式 SHA-256。没有读取或存档原理图/PCB 的坐标与走线内容，也没有把参考几何送入布局器。它保留为四层、RP2040、电源和实物验证的补充挑战候选，未替换当前活动输入。来源为 [case-koppar-lte-modem-readme]、[case-koppar-lte-modem-review]、[case-koppar-lte-modem-license] 与 [case-koppar-lte-modem-kicad-manifest]。
+
+### USB-IF 直插 Micro-B 护套边界
+
+Minimal R3/S1 选用的 Micro-B 插座可按 USB-IF Rev 1.01 图 4-5 核查标准直插插头的横向包胶尺寸。包胶宽度最大 10.6 mm、高度最大 8.5 mm。将其转为目标板布置约束还缺机壳基准、开口、线缆行程及装配公差。该图只供本地核读，来源记录保存官方归档路径与哈希。[来源和许可](../../wiki/sources/cases-research.md#case-usbif-micro-b-plug-overmold)

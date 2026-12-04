@@ -192,7 +192,7 @@ def _find_log_member(names: list[str]) -> str:
 
 
 def _split_log_record(line: str, member: str, line_number: int,
-                      allow_missing_final_bar: bool = False) -> tuple[dict, Any, bool]:
+                      allow_missing_final_bar: bool = False) -> tuple[dict, Any, bool, bool]:
     if len(line.encode("utf-8")) > MAX_LINE_BYTES:
         raise Epro2Error(f"{member}:{line_number}: record exceeds line size limit")
     text = line.strip()
@@ -213,11 +213,16 @@ def _split_log_record(line: str, member: str, line_number: int,
     if missing_bar and not allow_missing_final_bar:
         raise Epro2Error(f"{member}:{line_number}: record missing terminal |")
     header = _decode_json(header_text, f"{member}:{line_number}:header")
-    payload = _decode_json(payload_text[:-1] if not missing_bar else payload_text,
-                           f"{member}:{line_number}:payload")
+    encoded_payload = payload_text[:-1] if not missing_bar else payload_text
+    # Native Pro exports can encode a record-level deletion as an empty payload
+    # (|||). Preserve it as the parser's established empty-string tombstone
+    # marker so ticket resolution cannot resurrect an older record.
+    payload = "" if encoded_payload == "" else _decode_json(
+        encoded_payload, f"{member}:{line_number}:payload"
+    )
     if not isinstance(header, dict) or not isinstance(header.get("type"), str):
         raise Epro2Error(f"{member}:{line_number}: record header lacks string type")
-    return header, payload, missing_bar
+    return header, payload, missing_bar, encoded_payload == ""
 
 
 def _inspect_log(raw: bytes, member: str) -> dict:
@@ -236,7 +241,7 @@ def _inspect_log(raw: bytes, member: str) -> dict:
     for line_count, line in enumerate(lines, 1):
         if not line:
             continue
-        header, payload, missing_bar = _split_log_record(
+        header, payload, missing_bar, _bare_empty_payload = _split_log_record(
             line, member, line_count, allow_missing_final_bar=line_count == len(lines)
         )
         missing_final_bar |= missing_bar
@@ -285,16 +290,19 @@ def _document_records(raw: bytes, member: str) -> tuple[list[dict], list[dict], 
     segments: list[dict] = []
     deletions: list[dict] = []
     warnings: list[str] = []
+    bare_empty_payload_lines: list[int] = []
     current: dict | None = None
     lines = text.splitlines()
     for line_number, line in enumerate(lines, 1):
         if not line:
             continue
-        header, payload, missing_bar = _split_log_record(
+        header, payload, missing_bar, bare_empty_payload = _split_log_record(
             line, member, line_number, allow_missing_final_bar=line_number == len(lines)
         )
         if missing_bar:
             warnings.append(f"{member}:{line_number}: final record omitted the documented terminal |; JSON payload was still complete")
+        if bare_empty_payload:
+            bare_empty_payload_lines.append(line_number)
         if header["type"] == "DOCHEAD":
             if not isinstance(payload, dict) or not isinstance(payload.get("docType"), str):
                 raise Epro2Error(f"{member}:{line_number}: DOCHEAD payload lacks docType")
@@ -322,11 +330,18 @@ def _document_records(raw: bytes, member: str) -> tuple[list[dict], list[dict], 
             continue
         record = {"id": header.get("id"), "ticket": header["ticket"], "type": rec_type,
                   "body": payload, "evidence": evidence, "_sequence": line_number}
+        if bare_empty_payload:
+            record["payload_encoding"] = "native_bare_empty"
         key = (rec_type, json.dumps(header.get("id"), ensure_ascii=False, sort_keys=True, separators=(",", ":")))
         current["_candidates"][key].append(record)
 
     if not segments:
         raise Epro2Error(f"{member}: no DOCHEAD documents found")
+    if bare_empty_payload_lines:
+        sample_lines = ", ".join(str(value) for value in bare_empty_payload_lines[:5])
+        warnings.append(
+            f"{member}: {len(bare_empty_payload_lines)} native bare-empty payloads were preserved as empty-string record candidates; first lines: {sample_lines}"
+        )
 
     # A log can contain more than one DOCHEAD segment for the same logical
     # document. Merge those segments before resolving type/id/ticket history.
@@ -646,21 +661,85 @@ def _build_pcb(document: dict, devices: dict, footprints: dict) -> dict:
                             attr_rows.get(str(r.get("id")), []))
         for r in _records(document, "COMPONENT")
     ]
+    components_by_id = {str(component["id"]): component for component in components}
+    footprint_pads_by_component: dict[str, dict[str, dict]] = {}
+    for component_id, component in components_by_id.items():
+        footprint = footprints.get(component.get("footprint_uuid"))
+        if footprint is None:
+            continue
+        footprint_pads_by_component[component_id] = {
+            str(record.get("id")): record
+            for record in _records(footprint, "PAD")
+            if isinstance(record.get("id"), str) and record.get("id")
+        }
     layers = _pcb_layers(document)
     copper_layers = [layer for layer in layers if layer["is_copper"]]
     enabled_copper = [layer for layer in copper_layers if layer["enabled"] is True]
     pad_nets = []
-    for record in _records(document, "PAD_NET"):
+    stale_pad_nets = []
+    resolved_pad_number_count = 0
+    matched_active_footprint_pad_count = 0
+    unmatched_nonempty_net_count = 0
+    raw_pad_net_records = _records(document, "PAD_NET")
+    for record in raw_pad_net_records:
         parts = _parse_composite_id(record.get("id"))
-        pad_nets.append({
+        row = {
             "id": record.get("id"), "ticket": record.get("ticket"), "evidence": record["evidence"],
             "component_id": parts[1] if parts and len(parts) > 1 else None,
             "pad_number": parts[2] if parts and len(parts) > 2 else None,
             "footprint_pad_id": parts[3] if parts and len(parts) > 3 else None,
             "net": record.get("body", {}).get("padNet") if isinstance(record.get("body"), dict) else None,
             "body": record.get("body"),
-        })
+        }
+        component_id = row["component_id"]
+        footprint_pad_id = row["footprint_pad_id"]
+        current_component = components_by_id.get(component_id)
+        footprint_pad_index = footprint_pads_by_component.get(component_id)
+        footprint_pad = (
+            footprint_pad_index.get(footprint_pad_id)
+            if footprint_pad_index is not None and isinstance(footprint_pad_id, str)
+            else None
+        )
+        if current_component is None and not row["net"]:
+            stale_pad_nets.append({**row, "stale_reason": "component_not_in_active_pcb_inventory"})
+            continue
+        if (current_component is not None and footprint_pad_index is not None
+                and isinstance(footprint_pad_id, str) and footprint_pad is None and not row["net"]):
+            stale_pad_nets.append({**row, "stale_reason": "pad_not_in_active_component_footprint"})
+            continue
+        if footprint_pad is not None:
+            matched_active_footprint_pad_count += 1
+            resolved_number = (footprint_pad.get("body") or {}).get("num")
+            if not row["pad_number"] and isinstance(resolved_number, str) and resolved_number:
+                row["pad_number"] = resolved_number
+                row["pad_number_source"] = "exact_footprint_pad_id"
+                row["pad_number_evidence"] = footprint_pad.get("evidence")
+                resolved_pad_number_count += 1
+            else:
+                row["pad_number_source"] = "pad_net_record_id"
+        elif row["component_id"] not in components_by_id and row["net"]:
+            unmatched_nonempty_net_count += 1
+        elif (current_component is not None and footprint_pad_index is not None
+              and footprint_pad is None and row["net"]):
+            unmatched_nonempty_net_count += 1
+        pad_nets.append(row)
     record_groups = document.get("records_by_type", {})
+    unresolved_footprint_component_count = sum(
+        component_id not in footprint_pads_by_component
+        for component_id in components_by_id
+    )
+    pad_net_reconciliation = {
+        "raw_record_count": len(raw_pad_net_records),
+        "active_pad_net_count": len(pad_nets),
+        "stale_empty_net_record_count": len(stale_pad_nets),
+        "active_footprint_pad_match_count": matched_active_footprint_pad_count,
+        "resolved_pad_number_from_footprint_count": resolved_pad_number_count,
+        "unmatched_nonempty_net_record_count": unmatched_nonempty_net_count,
+        "component_footprint_inventory_unresolved_count": unresolved_footprint_component_count,
+        "status": "active_footprint_matches_observed" if (
+            unmatched_nonempty_net_count == 0 and unresolved_footprint_component_count == 0
+        ) else "partial",
+    }
     return {
         "uuid": document.get("uuid"), "title": (document.get("meta") or {}).get("title"),
         "board_uuid": (document.get("meta") or {}).get("board"),
@@ -669,6 +748,8 @@ def _build_pcb(document: dict, devices: dict, footprints: dict) -> dict:
         "enabled_copper_layer_count": len(enabled_copper),
         "all_components": components, "design_components": components,
         "pad_nets": pad_nets,
+        "stale_pad_nets": stale_pad_nets,
+        "pad_net_reconciliation": pad_net_reconciliation,
         "nets": _records(document, "NET"), "lines": _records(document, "LINE"),
         "vias": _records(document, "VIA"), "pours": _records(document, "POUR"),
         "rules": _records(document, "RULE"), "layer_phys": _records(document, "LAYER_PHYS"),
@@ -774,6 +855,10 @@ def summarize_model(model: dict) -> dict:
             "net_names": [_record_name(n) for n in board.get("nets", []) if _record_name(n) is not None],
             "line_count": len(board.get("lines", [])), "via_count": len(board.get("vias", [])),
             "pour_count": len(board.get("pours", [])), "pad_net_count": len(board.get("pad_nets", [])),
+            "pad_net_record_count": (board.get("pad_net_reconciliation") or {}).get("raw_record_count",
+                                      len(board.get("pad_nets", []))),
+            "stale_empty_pad_net_count": len(board.get("stale_pad_nets", [])),
+            "pad_net_reconciliation": board.get("pad_net_reconciliation"),
             "record_counts": board.get("record_counts", {}),
             "evidence": board.get("header_evidence"),
         })

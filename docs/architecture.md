@@ -1,10 +1,10 @@
 # 接入方案：Codex 技能 + 专业版原生 CLI/MCP + 工程证据
 
-本项目现已有 repo-local Codex 插件包、资料库、`.epro2`解析器和固定action stdio MCP。它可以搜索知识/来源/案例，解析归档，并读取UUID绑定的专业版工程、网表、物理焊盘/层和DRC。0.3增加了本地原生副本的有限几何写入、嘉立创异步自动布线作业和原生导出；不接受任意JavaScript，也不切换用户原会话。原理图/PCB等价比较和真实板验收仍是后续阶段。详见[有限绘板](drawing.md)。
+本项目现已有 repo-local Codex 插件包、资料库、`.epro2`解析器和固定action stdio MCP。它可以搜索知识/来源/案例，解析归档，并读取UUID绑定的专业版工程、原生原理图/PCB网表、物理焊盘/层和DRC。第二阶段已在目标工程验证 SCH/PCB 原生网表声明一致；几何、DRC、制造与功能验收仍分别取证。0.3增加了本地原生副本的有限几何写入、嘉立创异步自动布线作业和原生导出；不接受任意JavaScript，也不切换用户原会话。详见[有限绘板](drawing.md)与[PCB-IR](pcb-ir.md)。
 
 仓库根目录的 `.agents/plugins/marketplace.json` 指向此地的 `.codex-plugin/plugin.json`，该 manifest 引用项目技能和 `.mcp.json`。MCP server 位于 `tools/pcb_mcp.py`，Python 标准库实现。知识与归档入口只读；EDA 入口使用 `tools/eda_client.py` 与固定 `tools/eda_actions/*.js`，并由 session/UUID 绑定和返回 schema 校验约束。`pcb_eda_drc(run=true)` 只触发原生分析，不改设计，但会更新 EDA 的检查状态。`.codex/config.toml` 在此受信任项目启用 repo-local 插件；Codex 需要按客户端实际要求信任项目并刷新会话后才会加载。
 
-MCP暴露知识/归档5个工具、EDA观察/DRC7个工具、副本编辑/原生路由/制造导出12个工具，共24个PCB工具，另有独立Windows-MCP UI控制服务。实时connectivity读取原生网表、物理焊盘和启用铜层；ratline工具返回原生布线完成证据。netlist multiset compare结果和ratline=0意味着EDA中的设计连接已完整布通；完整工程模型和案例笔记留在本机。
+MCP 当前 catalog、.mcp.json 和测试目录均声明 34 个 PCB 工具，分别为知识/归档 5 个、EDA 观察/DRC 7 个、PCB-IR/规则 4 个、副本/布局测试/写入/制造/路由 18 个，另有独立 Windows-MCP UI 控制服务。PCB-IR 的 `.epro2` adapter 保留源记录和 opaque 语义。PCB 原生网表与原理图原生网表比较分别检查来源角色、目标身份和 physical pad/net 多重集；SCH 几何推导仍独立标为 `partial`/`candidate`/`unknown`。完整范围和真实案例证据见[PCB-IR 与规则体系](pcb-ir.md)。
 
 ## 优先原生 CLI/MCP，网关兼容其他环境
 
@@ -46,7 +46,7 @@ flowchart LR
 | 飞线与命令组 | `pcb_Document.getRatlines` 及命令组方法 | 较新版本才有；命令组不能保证覆盖所有不可撤销操作 |
 | 制造文件 | `pcb_ManufactureData` | 确切导出方法/层/参数、完成状态和生成文件检查 |
 
-`DMT_SourcePcb` 的当前文档说明方法是 `NOT_IMPLEMENTED`，不能作为无 GUI 后台 PCB 引擎。`importChanges` 文档备注与已核验签名对 `force` 参数存在矛盾，适配器不能自行添加。最低版本、精确签名和冲突证据见研究结论，不在本页另造一份易漂移的 API 定义。
+`DMT_SourcePcb` 的当前文档说明方法是 `NOT_IMPLEMENTED`，不能作为无 GUI 后台 PCB 引擎。`importChanges` 的类型页签名与 CLI force 备注表达不一致，adapter 按官方 CLI 备注调用第二个参数，并验证器件/网络读回。最低版本、精确签名和真实失败证据见研究结论，不在本页另造一份易漂移的 API 定义。
 
 ## 未来的连接与操作契约
 
@@ -54,7 +54,7 @@ CLI/MCP 优先使用只读文档与 API 查询核实实际版本。官方单位�
 
 官方桥接有 HTTP 执行与 WebSocket 连接面，需先检查健康/编辑器身份，再读取目标；HTTP 在线不能单独证明 EDA 在线或选中了正确工程。连接优先局限本机；执行通道不能接受网页内容拼接出的任意代码。若增加 MCP 接口，暴露有参数校验的工程操作，不默认把原始执行接口当成任意远程命令服务。
 
-当前已实现的抽象操作是 `inspect_project`、`export_connectivity` 和 `inspect_drc` 的固定观察 action；MCP 还提供状态/会话查询。`drawing_state`、`apply_drawing_batch`等固定动作实现平移/导线/通孔，写后验证与恢复状态由`tools/drawing.py`编排。制造导出 action 会重跑DRC、检查零飞线和铜层数，再调用专业版Gerber、BOM及CPL API并验证本地文件。`compare_connectivity`、自动布局和独立避障布线仍未实现。不要把固定 action 的观察结果描述为设计已完成。
+固定画布 action 仍提供 `inspect_project`、`export_connectivity`、`inspect_drc`、有限几何写入和导出。独立于具体 EDA 的模型位于 `tools/pcb_ir.py`，首个格式/原生网表 adapter 位于 `tools/pcb_ir_adapters.py`；规则定义和三态 evaluator 位于 `tools/pcb_rules.py`。SCH 几何导出的网络分区尚非已验证 pin-net 真值，不能作为完整电气等价；自动布局和独立多网避障布线仍未实现。
 
 每个写请求携带目标文档、基线版本/摘要、操作 ID、单位及参数。执行前拒绝错误文档或基线不匹配；保存副本后进行小批量修改，结束后重新读取并校验。明确哪些操作能被命令组回滚、哪些只能从副本恢复。对未知结果先重读状态，再决定能否重试，避免重复器件或重复走线。
 

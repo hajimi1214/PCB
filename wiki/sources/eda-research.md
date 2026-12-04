@@ -714,3 +714,11 @@ getNetlistFile可返回undefined；取得文件不证明与原理图网络一致
 证据：签名/返回值；短摘：网表文件数据。BETA接口；本轮固定动作经模拟测试，尚未在用户PCB副本完成原生写入/重开验证。
 
 快照 SHA-256：`9630f9e4eab8c3b0586a1de0200024b71105df6864fa1c0c2acd1e85f78aefa9`。全文仅本地保存，权利与获取时间见来源清单。
+
+## KiCad 到本地 EPRJ3 的转换候选
+
+EasyEDA 组织仓库 `kicad-to-easyeda-eprj3` 的固定 commit 为 `c9ee416a8cf52bae403d70e8fabe6d6b08e52ddd`，仓库许可证为 Apache-2.0；其 vendored `eprj3.js` 和 `utils.js` 另带 MIT 许可证。静态源码声称可把 KiCad 原理图和 PCB文件转换为含 `.eprj3` 索引、`.esch2` 与 `.epcb2` 的本地工程，README 称该工程可由 `easyeda-pro open --path` 打开。官方 CLI 本地快照同样列出 `.eprj3` 为 `open --path` 支持格式。此路径有别于需要离线模式的 KiCad ZIP importer，但尚未在 Pro 4.1.100 在线会话实测。[上游转换器固定提交](https://github.com/easyeda/kicad-to-easyeda-eprj3/tree/c9ee416a8cf52bae403d70e8fabe6d6b08e52ddd)
+
+源码审查确认原理图解析 KiCad 内嵌符号库，PCB 解析每个封装实例并在 `.epcb2` 内嵌 Footprint/Device 记录与物理 Pad 的 `PAD_NET` 网络记录。Pad 网络记录携带 component、编号与生成的物理 Pad ID，允许同号 Pad 分别表达。Schematic 的 `FootprintName.uuid` 留空，SCH/PCB 侧生成的 Device/Footprint UUID 也彼此独立，因此仍要通过 Pro 原生读取器逐位号、pad、net 和物理封装比较来建立可用 crosswalk。PCB 输入会带入参考器件位置、走线、过孔和铜区，不能把这些源布局数据交给盲测布局优化器。
+
+README 将转换标注为 best-effort，并指出 3D 模型、完整网类语义、SPICE 和自定义规则不会迁移。内层铜层会按 KiCad 图层启用，但物理内层厚度使用模板值，再以 core 调整总板厚，不能签核实际层压结构或阻抗。一个仅含 KiCad 原理图的输入目录可生成没有 PCB 文档的 EPRJ3 候选，但空板创建和 Pro 库映射尚未验证。选定源码文件、归档 SHA-256、许可范围和逐文件哈希见 `research/eda/snapshots/kicad-to-easyeda-eprj3-c9ee416-2026-12-03-v2/source-manifest.json`。

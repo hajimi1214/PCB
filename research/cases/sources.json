@@ -213,7 +213,8 @@
       "实际 PCB 为 KiCad 10.0 / version 20260206，日期 2026-07-03，板厚 1 mm，两铜层 F.Cu/B.Cu。",
       "实际解析 34 个 footprint、313 个 segment、28 个 via。",
       "U3 RP2040 的 46/47 焊盘分别为 USB_DM/USB_DP；U2 W25Q128JVSIQ 的 1/2/3/5/6/7 对应 QSPI_SS/SD1/SD2/SD0/SCLK/SD3。",
-      "U3 的重复焊盘号 57 接 GND，可检验多物理焊盘对应同一逻辑引脚。"
+      "U3 的重复焊盘号 57 接 GND，可检验多物理焊盘对应同一逻辑引脚。",
+      "J1 source footprint 在 Cmts.User layer 标出 PCB Edge，局部直线为 (-3.5, 1.7) 至 (3.5, 1.7) mm。该行是封装局部来源几何，原 Board 器件位姿不进入布局输入。"
     ],
     "limitations": [
       "官方当前示例是两层；本项目目标四层重布局需独立验证。",
@@ -264,6 +265,83 @@
     "archive_member": "RPI-RP2040-MINIMAL_R3-S1_public/RPI-RP2040-MINIMAL_R3-S1.kicad_pro",
     "archive_url": "https://datasheets.raspberrypi.com/rp2040/Minimal-KiCAD.zip",
     "evidence_snippets": []
+  },
+  {
+    "id": "case-rp2040-bom",
+    "title": "Raspberry Pi RP2040 Minimal Design Example R3/S1 — BOM",
+    "url": "https://datasheets.raspberrypi.com/rp2040/Minimal-KiCAD.zip",
+    "local_path": "research/cases/snapshots/rp2040-RPI-RP2040-MINIMAL_R3-S1_BOM.xlsx",
+    "sha256": "7388ee7e75a497553225aed9d118cdc4a150b8b552f87e86315d116795273287",
+    "retrieved_at": "2026-11-29T08:44:24Z",
+    "authority": "Raspberry Pi official RP2040 hardware design package",
+    "license_or_terms": "MIT, package LICENSE.txt states Copyright (c) 2026 Raspberry Pi Ltd.",
+    "claims": [
+      "The S1 variant BOM lists J1 Manufacturer-PN 10103594-0001LF and identifies Amphenol as the manufacturer."
+    ],
+    "limitations": [
+      "The BOM confirms the design's selected part number, not current production revision applicability or enclosure fit."
+    ],
+    "archive_member": "RPI-RP2040-MINIMAL_R3-S1_public/RPI-RP2040-MINIMAL_R3-S1_BOM.xlsx",
+    "archive_url": "https://datasheets.raspberrypi.com/rp2040/Minimal-KiCAD.zip",
+    "evidence_snippets": [
+      "Refs J1; Manufacturer Amphenol; Manufacturer-PN 10103594-0001LF"
+    ]
+  },
+  {
+    "id": "case-rp2040-hardware-design-guide",
+    "title": "Hardware design with RP2040 — official hardware design guide",
+    "url": "https://datasheets.raspberrypi.com/rp2040/hardware-design-with-rp2040.pdf",
+    "local_path": "research/cases/snapshots/rp2040-hardware-design-with-rp2040.pdf",
+    "sha256": "51c4f430153fcdbf3209d9b3b41662c8527ff0150bc25777e3fcd6f5221a1c19",
+    "retrieved_at": "2026-11-29T09:20:39Z",
+    "authority": "Raspberry Pi official RP2040 hardware design guide",
+    "license_or_terms": "Release 2 colophon (PDF p.2, build 20 August 2026, 0444806419d7) identifies copyright 2022–2026 Raspberry Pi Ltd and CC BY-ND 4.0. The legal notice on that page grants use of the resources solely in conjunction with Raspberry Pi products. The original is retained locally for RP2040 research.",
+    "claims": [
+      "Section 2.1.2 recommends one 100 nF decoupling capacitor per RP2040 power pin as a starting design practice and says to place decoupling close to power pins, while describing explicit sharing tradeoffs in the example.",
+      "Section 2.1.3 calls for 1 uF capacitors close to both RP2040 VREG_IN and VREG_OUT pins and for the specified ESR conditions.",
+      "Section 2.3 says to keep the 12 MHz crystal routing short and documents the exact ABM8-272-T3 example load/drive conditions.",
+      "Section 2.4.1 specifies 27 ohm USB series termination resistors R3/R4 close to the RP2040. Its example estimates 90 ohm differential impedance using 0.8 mm tracks, 0.15 mm gap, a 1 mm board and uninterrupted ground directly underneath.",
+      "Section 2.4.2 says header ground pins provide return paths and reduce long return-current loops."
+    ],
+    "limitations": [
+      "The USB geometry estimate is explicitly conditional on a 1 mm board and continuous reference copper beneath the pair. It does not establish impedance for a four-layer target with a different stack-up.",
+      "Proximity language is qualitative. Any millimeter threshold used by placement remains an optimizer heuristic unless supported by another source.",
+      "The guide does not provide a junction-temperature calculation for the external NCP1117 supply path, enclosure/plug clearance for this connector assembly, or a host chassis datum for the mounting holes.",
+      "The mounting-hole illustrations describe Raspberry Pi Pico/Pico W carrier-module arrangements and are not dimensions for this standalone minimal-board challenge."
+    ],
+    "evidence_snippets": [
+      "place decoupling close to the power pins",
+      "27 Ω series termination resistors (R3 and R4), placed close to the chip",
+      "On a 1 mm thick board ... 0.8 mm wide tracks ... gap of 0.15mm",
+      "A solid, uninterrupted area of ground copper"
+    ]
+  },
+  {
+    "id": "case-amphenol-10103594-mechanical-drawing",
+    "title": "Amphenol 10103594-0001LF Micro-USB B Receptacle — mechanical drawing",
+    "url": "https://www.lcsc.com/datasheet/C428495.pdf",
+    "local_path": "research/cases/snapshots/amphenol-10103594-0001lf-datasheet-2026-11-28.pdf",
+    "sha256": "e119d95457dcdcda632b90b3be38ee6ec44b97191be37b54b5b56745e4d5611e",
+    "retrieved_at": "2026-11-28T12:25:01+00:00",
+    "authority": "Amphenol/FCI mechanical drawing hosted on the LCSC datasheet service; product number matches the RP2040 challenge BOM",
+    "license_or_terms": "Manufacturer technical drawing dated 2010, Rev A. Copyright/reuse terms for redistribution were not verified; retained only as a local research snapshot.",
+    "claims": [
+      "The drawing identifies product 10103594-0001LF as a Micro-USB B receptacle and shows a recommended PCB pattern, connector body dimensions, terminal arrangement, and a PCB END datum.",
+      "The recommended pattern shows 0.65 mm signal-terminal pitch, 0.40 mm terminal width, and 1.75 mm terminal length, matching the measured signal-pad geometry in the challenge placement input.",
+      "The recommended pattern calls out a PCB END reference and ±0.05 mm pattern tolerance."
+    ],
+    "limitations": [
+      "The retrieved copy is a 2010 Rev A drawing hosted by a distributor rather than a current manufacturer download; its revision and applicability to current production were not independently confirmed.",
+      "It does not state a complete external plug insertion envelope, enclosure clearance, host-board mounting datums, or board-wide assembly/rotation requirements.",
+      "The drawing does not separately specify host-board alignment tolerance for the PCB END datum. Applying the printed ±0.05 mm pattern tolerance to that alignment is a conditional placement interpretation that needs engineering review.",
+      "The drawing does not provide the host board chassis datum or approve complete mechanical fit."
+    ],
+    "evidence_snippets": [
+      "PRODUCT NUMBER 10103594-0001LF",
+      "RECOMMENDED PCB Pattern",
+      "PCB END",
+      "Signal terminal / Metal (front): Max 0.08 mm"
+    ]
   },
   {
     "id": "case-rp2040-license",
@@ -468,8 +546,12 @@
     "retrieved_at": "2026-11-22T14:56:50+08:00",
     "authority": "Great Scott Gadgets official Git repository; Git blob SHA verified",
     "license_or_terms": "CERN-OHL-P v2 Permissive, per the hardware repository LICENSE.",
-    "claims": ["Fetched the baseband hierarchical sheet associated with the HackRF One source project."],
-    "limitations": ["Downloaded and hash-verified; ERC and board parity have not been independently validated."],
+    "claims": [
+      "Fetched the baseband hierarchical sheet associated with the HackRF One source project."
+    ],
+    "limitations": [
+      "Downloaded and hash-verified; ERC and board parity have not been independently validated."
+    ],
     "git_blob_sha": "6a651b26712ef3e8d8355262cd0f0fafeb36dfa5",
     "evidence_snippets": []
   },
@@ -482,8 +564,12 @@
     "retrieved_at": "2026-11-22T14:56:50+08:00",
     "authority": "Great Scott Gadgets official Git repository; Git blob SHA verified",
     "license_or_terms": "CERN-OHL-P v2 Permissive, per the hardware repository LICENSE.",
-    "claims": ["Fetched the RF frontend hierarchical sheet associated with the HackRF One source project."],
-    "limitations": ["Downloaded and hash-verified; RF behavior, stackup suitability and board parity are not verified."],
+    "claims": [
+      "Fetched the RF frontend hierarchical sheet associated with the HackRF One source project."
+    ],
+    "limitations": [
+      "Downloaded and hash-verified; RF behavior, stackup suitability and board parity are not verified."
+    ],
     "git_blob_sha": "a84df997a3f843c0fb9b2c685a8eb2c5e59df1a8",
     "evidence_snippets": []
   },
@@ -496,8 +582,12 @@
     "retrieved_at": "2026-11-22T14:56:50+08:00",
     "authority": "Great Scott Gadgets official Git repository; Git blob SHA verified",
     "license_or_terms": "CERN-OHL-P v2 Permissive, per the hardware repository LICENSE.",
-    "claims": ["Fetched KiCad  project settings associated with the HackRF One board and schematics."],
-    "limitations": ["Project rules are source-project settings and are not JLCEDA manufacturing requirements."],
+    "claims": [
+      "Fetched KiCad  project settings associated with the HackRF One board and schematics."
+    ],
+    "limitations": [
+      "Project rules are source-project settings and are not JLCEDA manufacturing requirements."
+    ],
     "git_blob_sha": "957ce5a238049b7dcb906fc6ae186557461f569c",
     "evidence_snippets": []
   },
@@ -510,8 +600,12 @@
     "retrieved_at": "2026-11-22T14:56:50+08:00",
     "authority": "Great Scott Gadgets official Git repository; Git blob SHA verified",
     "license_or_terms": "CERN-OHL-P v2 Permissive, per the hardware repository LICENSE.",
-    "claims": ["Fetched cached symbol definitions referenced by the legacy KiCad schematic source."],
-    "limitations": ["Downloaded for local import compatibility; individual symbols have not been semantically audited."],
+    "claims": [
+      "Fetched cached symbol definitions referenced by the legacy KiCad schematic source."
+    ],
+    "limitations": [
+      "Downloaded for local import compatibility; individual symbols have not been semantically audited."
+    ],
     "git_blob_sha": "eb1d499c0bd3daf57dac75700f5029d984bf49a3",
     "evidence_snippets": []
   },
@@ -524,8 +618,12 @@
     "retrieved_at": "2026-11-22T14:56:50+08:00",
     "authority": "Great Scott Gadgets official Git repository; Git blob SHA verified",
     "license_or_terms": "CERN-OHL-P v2 Permissive, per the hardware repository LICENSE.",
-    "claims": ["Fetched project-level KiCad symbol library references."],
-    "limitations": ["Library table paths may refer to libraries not included in this hardware subdirectory."],
+    "claims": [
+      "Fetched project-level KiCad symbol library references."
+    ],
+    "limitations": [
+      "Library table paths may refer to libraries not included in this hardware subdirectory."
+    ],
     "git_blob_sha": "d06ef730c1e0e32c0657db6acb6c4d93e977adcc",
     "evidence_snippets": []
   },
@@ -538,8 +636,12 @@
     "retrieved_at": "2026-11-22T14:56:50+08:00",
     "authority": "Great Scott Gadgets official Git repository; Git blob SHA verified",
     "license_or_terms": "CERN-OHL-P v2 Permissive, per the hardware repository LICENSE.",
-    "claims": ["Fetched project-level KiCad footprint library references."],
-    "limitations": ["Table paths may refer to libraries not included in this hardware subdirectory."],
+    "claims": [
+      "Fetched project-level KiCad footprint library references."
+    ],
+    "limitations": [
+      "Table paths may refer to libraries not included in this hardware subdirectory."
+    ],
     "git_blob_sha": "2ec941427f9db2f25264fbffefc1d4fb952bb3b6",
     "evidence_snippets": []
   },
@@ -552,9 +654,613 @@
     "retrieved_at": "2026-11-22T14:56:50+08:00",
     "authority": "Great Scott Gadgets official Git repository; Git blob SHA verified",
     "license_or_terms": "CERN-OHL-P v2 Permissive, per the hardware repository LICENSE.",
-    "claims": ["Fetched a custom project symbol library referenced by the source schematic."],
-    "limitations": ["One custom symbol library does not resolve every system-library dependency."],
+    "claims": [
+      "Fetched a custom project symbol library referenced by the source schematic."
+    ],
+    "limitations": [
+      "One custom symbol library does not resolve every system-library dependency."
+    ],
     "git_blob_sha": "d7c721ade490ae9055eff8ea0c4b969a715e7ee8",
     "evidence_snippets": []
+  },
+  {
+    "id": "case-hackrf-legacy-footprint-library",
+    "title": "Great Scott Gadgets HackRF One — legacy custom footprint library",
+    "url": "https://raw.githubusercontent.com/greatscottgadgets/hackrf/main/hardware/kicad/hackrf.mod",
+    "local_path": "research/cases/snapshots/hackrf.mod",
+    "sha256": "aae1228c577a7c8adf0c3fa0474abf57bc10928418c7bb5365f51cefc3d4789c",
+    "retrieved_at": "2026-11-28T10:46:17+08:00",
+    "authority": "Great Scott Gadgets official Git repository; Git blob SHA checked against API metadata",
+    "license_or_terms": "CERN-OHL-P v2 Permissive, per the hardware repository LICENSE.",
+    "claims": [
+      "The footprint table references this legacy library for the hackrf footprint namespace.",
+      "The retrieved file contains 92 legacy modules, including all 37 hackrf namespace footprint names used on the source board.",
+      "Its legacy drawings use silk/fab layers and contain no courtyard-layer primitives."
+    ],
+    "limitations": [
+      "This legacy file does not supply the missing placement courtyard geometries.",
+      "The tracked URL is branch-based; SHA-256 and Git blob SHA identify the retrieved bytes.",
+      "The separate gsg-modules.pretty library referenced by the project was not retrieved."
+    ],
+    "git_blob_sha": "44dd7997b3fbcf8ef7ef28d53bbb23d94bf38886",
+    "evidence_snippets": [
+      "$MODULE GSG-0402",
+      "DS 0.889 -0.381 0.889 0.381 0.2 21"
+    ]
+  },
+  {
+    "id": "case-gsg-kicad-lib-readme",
+    "title": "Great Scott Gadgets gsg-kicad-lib README",
+    "url": "https://raw.githubusercontent.com/greatscottgadgets/gsg-kicad-lib/master/README.md",
+    "local_path": "research/cases/snapshots/gsg-kicad-lib/README.md",
+    "sha256": "71d5985cccb64a438ec87c28dd7b5f01fb7902422026c0e0ac5762ac10df071f",
+    "retrieved_at": "2026-11-28T11:13:04+08:00",
+    "authority": "Great Scott Gadgets official Git repository",
+    "license_or_terms": "Repository LICENSE declares GNU GPL version 2; review its terms for redistribution.",
+    "claims": [
+      "The repository contains Great Scott Gadgets KiCad symbols and modules."
+    ],
+    "limitations": [
+      "README is descriptive and does not establish the geometry of any one footprint."
+    ],
+    "evidence_snippets": [
+      "GSG's schematic symbols and modules for KiCad"
+    ]
+  },
+  {
+    "id": "case-gsg-kicad-lib-license",
+    "title": "Great Scott Gadgets gsg-kicad-lib GNU GPL v2 license",
+    "url": "https://raw.githubusercontent.com/greatscottgadgets/gsg-kicad-lib/master/LICENSE",
+    "local_path": "research/cases/snapshots/gsg-kicad-lib/LICENSE",
+    "sha256": "c03cea027b4b40e4402fabd08557736727ec3d5bc54ad64ab6472de432198cad",
+    "retrieved_at": "2026-11-28T11:13:04+08:00",
+    "authority": "Great Scott Gadgets official Git repository",
+    "license_or_terms": "GNU General Public License version 2, June 1991.",
+    "claims": [
+      "The repository license text names GNU GPL version 2."
+    ],
+    "limitations": [
+      "Review repository notices and applicable license terms before redistribution."
+    ],
+    "evidence_snippets": [
+      "GNU GENERAL PUBLIC LICENSE",
+      "Version 2, June 1991"
+    ]
+  },
+  {
+    "id": "case-gsg-module-0603-jumper",
+    "title": "Great Scott Gadgets gsg-modules 0603-JUMPER footprint",
+    "url": "https://raw.githubusercontent.com/greatscottgadgets/gsg-kicad-lib/master/gsg-modules.pretty/0603-JUMPER.kicad_mod",
+    "local_path": "research/cases/snapshots/gsg-kicad-lib/gsg-modules.pretty/0603-JUMPER.kicad_mod",
+    "sha256": "734e1b22bc4731e0cc49185d04d0987b95846b10ad0211638156c7e2e4b178fa",
+    "retrieved_at": "2026-11-28T11:13:04+08:00",
+    "authority": "Great Scott Gadgets official Git repository",
+    "license_or_terms": "GNU GPL version 2, per the repository LICENSE.",
+    "claims": [
+      "Fetched the exact referenced KiCad footprint library item."
+    ],
+    "limitations": [
+      "This footprint file contains no courtyard primitive."
+    ],
+    "evidence_snippets": []
+  },
+  {
+    "id": "case-gsg-module-dsn1006-2",
+    "title": "Great Scott Gadgets gsg-modules DSN1006-2 footprint",
+    "url": "https://raw.githubusercontent.com/greatscottgadgets/gsg-kicad-lib/master/gsg-modules.pretty/DSN1006-2.kicad_mod",
+    "local_path": "research/cases/snapshots/gsg-kicad-lib/gsg-modules.pretty/DSN1006-2.kicad_mod",
+    "sha256": "a09b8f0383c29d652fe70af950e598ed041895b9e945eff1c2d00a2f1a4d999b",
+    "retrieved_at": "2026-11-28T11:13:04+08:00",
+    "authority": "Great Scott Gadgets official Git repository",
+    "license_or_terms": "GNU GPL version 2, per the repository LICENSE.",
+    "claims": [
+      "Fetched the exact referenced KiCad footprint library item; it includes a courtyard primitive."
+    ],
+    "limitations": [
+      "The board instance has not yet been checked against this library geometry and the remaining board footprints still lack courtyards."
+    ],
+    "evidence_snippets": [
+      "F.CrtYd"
+    ]
+  },
+  {
+    "id": "case-gsg-module-header-1x2-shorted",
+    "title": "Great Scott Gadgets gsg-modules HEADER-1x2-SHORTED footprint",
+    "url": "https://raw.githubusercontent.com/greatscottgadgets/gsg-kicad-lib/master/gsg-modules.pretty/HEADER-1x2-SHORTED.kicad_mod",
+    "local_path": "research/cases/snapshots/gsg-kicad-lib/gsg-modules.pretty/HEADER-1x2-SHORTED.kicad_mod",
+    "sha256": "c2fae1806c55a1a2a0ad4585c18755dd57e2aada2396b481c65026d33676dbd7",
+    "retrieved_at": "2026-11-28T11:13:04+08:00",
+    "authority": "Great Scott Gadgets official Git repository",
+    "license_or_terms": "GNU GPL version 2, per the repository LICENSE.",
+    "claims": [
+      "Fetched the exact referenced KiCad footprint library item."
+    ],
+    "limitations": [
+      "This footprint file contains no courtyard primitive."
+    ],
+    "evidence_snippets": []
+  },
+  {
+    "id": "case-gsg-module-ltst-s220",
+    "title": "Great Scott Gadgets gsg-modules LTST-S220 footprint",
+    "url": "https://raw.githubusercontent.com/greatscottgadgets/gsg-kicad-lib/master/gsg-modules.pretty/LTST-S220.kicad_mod",
+    "local_path": "research/cases/snapshots/gsg-kicad-lib/gsg-modules.pretty/LTST-S220.kicad_mod",
+    "sha256": "6e5335477dae1bbe2b6f7b7d2e2689c2226b737e246b50ef07c69ebbc86c0413",
+    "retrieved_at": "2026-11-28T11:13:04+08:00",
+    "authority": "Great Scott Gadgets official Git repository",
+    "license_or_terms": "GNU GPL version 2, per the repository LICENSE.",
+    "claims": [
+      "Fetched the exact referenced KiCad footprint library item."
+    ],
+    "limitations": [
+      "This footprint file contains no courtyard primitive."
+    ],
+    "evidence_snippets": []
+  },
+  {
+    "id": "case-gsg-module-sky13350-385lf",
+    "title": "Great Scott Gadgets gsg-modules SKY13350-385LF footprint",
+    "url": "https://raw.githubusercontent.com/greatscottgadgets/gsg-kicad-lib/master/gsg-modules.pretty/SKY13350-385LF.kicad_mod",
+    "local_path": "research/cases/snapshots/gsg-kicad-lib/gsg-modules.pretty/SKY13350-385LF.kicad_mod",
+    "sha256": "744ab18851ae370857a1fbc5bd8ffb780f7259492aa256eaf36304156bfdbf07",
+    "retrieved_at": "2026-11-28T11:13:04+08:00",
+    "authority": "Great Scott Gadgets official Git repository",
+    "license_or_terms": "GNU GPL version 2, per the repository LICENSE.",
+    "claims": [
+      "Fetched the exact referenced KiCad footprint library item."
+    ],
+    "limitations": [
+      "This footprint file contains no courtyard primitive."
+    ],
+    "evidence_snippets": []
+  },
+  {
+    "id": "case-gsg-module-sot23-3",
+    "title": "Great Scott Gadgets gsg-modules SOT23-3 footprint",
+    "url": "https://raw.githubusercontent.com/greatscottgadgets/gsg-kicad-lib/master/gsg-modules.pretty/SOT23-3.kicad_mod",
+    "local_path": "research/cases/snapshots/gsg-kicad-lib/gsg-modules.pretty/SOT23-3.kicad_mod",
+    "sha256": "6d0f7140c9f32e28cd0654c5950eae6b69afdee990fd6e716d44109e4b0ce54f",
+    "retrieved_at": "2026-11-28T11:13:04+08:00",
+    "authority": "Great Scott Gadgets official Git repository",
+    "license_or_terms": "GNU GPL version 2, per the repository LICENSE.",
+    "claims": [
+      "Fetched the exact referenced KiCad footprint library item."
+    ],
+    "limitations": [
+      "This footprint file contains no courtyard primitive."
+    ],
+    "evidence_snippets": []
+  },
+  {
+    "id": "case-openemg-hardware-license",
+    "title": "OpenEMG CERN Open Hardware Licence Version 2, Strongly Reciprocal",
+    "url": "https://raw.githubusercontent.com/makoshan/OpenEMG/ac3a4a088102b794021170175038ea88257a282c/LICENSE-HARDWARE",
+    "local_path": "research/cases/snapshots/openemg-ac3a4a088102b794021170175038ea88257a282c/LICENSE-HARDWARE",
+    "sha256": "d6475a84171f0cf7ff52667dea714df268fc65cea42f0bf328b0b70d4cd0ebab",
+    "retrieved_at": "2026-11-28T19:31:07Z",
+    "authority": "OpenEMG upstream Git repository at commit ac3a4a088102b794021170175038ea88257a282c",
+    "license_or_terms": "CERN-OHL-S-2.0 hardware source; see exact LICENSE-HARDWARE snapshot.",
+    "claims": [
+      "Repository license for the published hardware source; not a hardware quality certificate."
+    ],
+    "limitations": [
+      "Upstream statements are not independent electrical, manufacturing, mechanical, or functional validation."
+    ]
+  },
+  {
+    "id": "case-openemg-project-readme",
+    "title": "OpenEMG v0.01 public project and review-status README",
+    "url": "https://raw.githubusercontent.com/makoshan/OpenEMG/ac3a4a088102b794021170175038ea88257a282c/README.en.md",
+    "local_path": "research/cases/snapshots/openemg-ac3a4a088102b794021170175038ea88257a282c/README.en.md",
+    "sha256": "ff3db5fe744cabd4f437b39f7b6dd4bd749550e22f8421aeb6d19edeb0d9f4f2",
+    "retrieved_at": "2026-11-28T19:31:07Z",
+    "authority": "OpenEMG upstream Git repository at commit ac3a4a088102b794021170175038ea88257a282c",
+    "license_or_terms": "MIT software license coexists with separately licensed hardware; see LICENSE-HARDWARE.",
+    "claims": [
+      "Upstream project/revision and review-status statements."
+    ],
+    "limitations": [
+      "Upstream statements are not independent electrical, manufacturing, mechanical, or functional validation."
+    ]
+  },
+  {
+    "id": "case-openemg-afe-project-readme",
+    "title": "OpenEMG 16-channel AFE and dual-board EDA package README",
+    "url": "https://raw.githubusercontent.com/makoshan/OpenEMG/ac3a4a088102b794021170175038ea88257a282c/hardware/16ch-afe-hirose-1mm-1nf/README.md",
+    "local_path": "research/cases/snapshots/openemg-ac3a4a088102b794021170175038ea88257a282c/hardware-README.md",
+    "sha256": "919bc0d8eb0bc954fc86912768d099c421189561de27771603e5e9cab3e0cfc6",
+    "retrieved_at": "2026-11-28T19:31:07Z",
+    "authority": "OpenEMG upstream Git repository at commit ac3a4a088102b794021170175038ea88257a282c",
+    "license_or_terms": "CERN-OHL-S-2.0 hardware source; see exact LICENSE-HARDWARE snapshot.",
+    "claims": [
+      "Board dimensions, revision, board pairing, and linked source artifacts."
+    ],
+    "limitations": [
+      "Upstream statements are not independent electrical, manufacturing, mechanical, or functional validation."
+    ]
+  },
+  {
+    "id": "case-openemg-enclosure-readme",
+    "title": "OpenEMG R3 enclosure mechanical notes",
+    "url": "https://raw.githubusercontent.com/makoshan/OpenEMG/ac3a4a088102b794021170175038ea88257a282c/hardware/16ch-afe-hirose-1mm-1nf/enclosure-25mm-r3/README.md",
+    "local_path": "research/cases/snapshots/openemg-ac3a4a088102b794021170175038ea88257a282c/enclosure-README.md",
+    "sha256": "fc50f622bd880430791ba85ff7a1a23042166384bec0690955a596f1036b89f0",
+    "retrieved_at": "2026-11-28T19:31:07Z",
+    "authority": "OpenEMG upstream Git repository at commit ac3a4a088102b794021170175038ea88257a282c",
+    "license_or_terms": "CERN-OHL-S-2.0 hardware source; see exact LICENSE-HARDWARE snapshot.",
+    "claims": [
+      "Enclosure dimensions and stated fit-test status, not verified mechanical datum for PCB placement."
+    ],
+    "limitations": [
+      "Upstream statements are not independent electrical, manufacturing, mechanical, or functional validation."
+    ]
+  },
+  {
+    "id": "case-openemg-pro-epro2-artifact",
+    "title": "OpenEMG v0.01 dual-board EasyEDA Pro EPRO2 archive fingerprint",
+    "url": "https://raw.githubusercontent.com/makoshan/OpenEMG/ac3a4a088102b794021170175038ea88257a282c/hardware/16ch-afe-hirose-1mm-1nf/OpenEMG_v0.01_DualBoard.epro2",
+    "local_path": "research/cases/snapshots/openemg-ac3a4a088102b794021170175038ea88257a282c/epro2-artifact-receipt.json",
+    "sha256": "3e456ee8b868b2ad8f69ce803bd3744c9f44b173676a4ea0da05af278e9c6bfc",
+    "retrieved_at": "2026-11-28T19:50:39Z",
+    "authority": "OpenEMG upstream Git repository at pinned commit ac3a4a088102b794021170175038ea88257a282c",
+    "license_or_terms": "CERN-OHL-S-2.0 as indicated by upstream LICENSE-HARDWARE; archive blob fingerprint is recorded separately.",
+    "claims": [
+      "The pinned source archive is a public EasyEDA Pro .epro2 containing a dual-board project; the AFE Board is four-layer per the pinned hardware README."
+    ],
+    "limitations": [
+      "The archive hash verifies source bytes only. The bundled EPRO2 parser preflight and PCB-IR validation have separate failures recorded locally; this is not a placement-ready challenge receipt."
+    ]
+  },
+  {
+    "id": "case-samtec-tsw-102-07-g-s-product-page",
+    "title": "Samtec TSW-102-07-G-S product listing",
+    "url": "https://www.samtec.com/products/tsw-102-07-g-s",
+    "local_path": "research/cases/snapshots/samtec-tsw-102-07-g-s-product-2026-11-29.html",
+    "sha256": "5536deedd388cd9e225b1b47ce31e227ea5db77b776da539c40c395e148381b7",
+    "retrieved_at": "2026-11-29T14:57:02.777561+00:00",
+    "authority": "Samtec manufacturer product page for the exact part number listed in the RP2040 challenge BOM",
+    "license_or_terms": "Page reuse and redistribution terms were not independently confirmed; HTML is retained as a local source snapshot. Used only to cross-check the BOM part identity, not to derive hard placement dimensions.",
+    "claims": [
+      "The manufacturer page identifies the exact TSW-102-07-G-S product listed for J2 in the challenge BOM."
+    ],
+    "limitations": [
+      "The listing does not specify the actual mating cable, enclosure clearance, board mounting datum, or allowed board assembly orientation."
+    ]
+  },
+  {
+    "id": "case-samtec-tsw-118-07-l-d-product-page",
+    "title": "Samtec TSW-118-07-L-D product listing",
+    "url": "https://www.samtec.com/products/tsw-118-07-l-d",
+    "local_path": "research/cases/snapshots/samtec-tsw-118-07-l-d-product-2026-11-29.html",
+    "sha256": "184132d7d400e82de5928baa23b28b2a1a055a7628b80942e61e93af61189125",
+    "retrieved_at": "2026-11-29T14:57:05.615468+00:00",
+    "authority": "Samtec manufacturer product page for the exact part number listed in the RP2040 challenge BOM",
+    "license_or_terms": "Page reuse and redistribution terms were not independently confirmed; HTML is retained as a local source snapshot. Used only to cross-check the BOM part identity, not to derive hard placement dimensions.",
+    "claims": [
+      "The manufacturer page identifies the exact TSW-118-07-L-D product listed for J3 and J4 in the challenge BOM."
+    ],
+    "limitations": [
+      "The listing does not specify the actual mating cable, enclosure clearance, board mounting datum, or allowed board assembly orientation."
+    ]
+  },
+  {
+    "id": "case-samtec-tsw-series-product-spec-restricted",
+    "title": "Samtec SSW/TSW Series Product Specification, Revision C",
+    "url": "https://suddendocs.samtec.com/productspecs/tsw-sxx.pdf",
+    "local_path": "research/cases/snapshots/samtec-tsw-series-product-spec-2026-11-29.pdf",
+    "sha256": "73a73af3cfa2808a4a0626349af3f4e41ae4f6c9ffab70b31166931a739e0d6f",
+    "retrieved_at": "2026-11-29T14:57:10.933096+00:00",
+    "authority": "Samtec manufacturer product specification, Revision C, dated 2023-02-08",
+    "license_or_terms": "Page 6 limits the specification to product-selection use and states that it must not be used for engineering, manufacturing, or another project without express written consent. Retained locally to record this restriction; no placement, mechanical, electrical, or manufacturing rule was derived from it.",
+    "claims": [
+      "The product specification expressly restricts engineering and manufacturing project use without written consent."
+    ],
+    "limitations": [
+      "The source is ineligible to set challenge placement or construction constraints. Its dimensional and mating-performance content was not used."
+    ],
+    "evidence_snippets": [
+      "must not be used in any engineering, manufacturing or other project without the express written consent of Samtec"
+    ]
+  },
+  {
+    "id": "case-rp2040-pro-compatible-kicad-archive",
+    "title": "Raspberry Pi RP2040 Minimal Example — pinned Pro-compatible KiCad archive",
+    "url": "https://datasheets.raspberrypi.com/rp2040/Minimal-KiCAD.zip",
+    "local_path": "research/cases/snapshots/rp2040-pro-compatible-kicad-archive-receipt.json",
+    "sha256": "54cae6a97ea8524d3ea3e9c5f8ad2604fc3e835666d659c3b001eca25ab00f70",
+    "retrieved_at": "2026-12-01T00:00:00Z",
+    "authority": "Raspberry Pi official public MIT-licensed hardware design, with a hash-pinned local Pro-compatibility conversion",
+    "license_or_terms": "MIT; the pinned archive contains the upstream LICENSE.txt and is derived from case-rp2040-license.",
+    "claims": [
+      "The exact compatibility ZIP SHA-256 and byte count are bound to an ignored local artifact receipt.",
+      "The archive retains the project PCB, schematic and project settings needed for local KiCad import.",
+      "The ZIP is used only by a fixed offline Client Local Path import into a new isolated EPRJ3 directory."
+    ],
+    "limitations": [
+      "The compatibility transformations are recorded in the artifact receipt and do not certify JLCEDA Device, Footprint or Pin-to-Pad mappings.",
+      "Native EPRJ3 import success has not been verified in the currently available online Pro session."
+    ]
+  },
+  {
+    "id": "case-amphenol-10103594-product-page",
+    "title": "LCSC product page for Amphenol 10103594-0001LF Micro-USB B receptacle",
+    "url": "https://www.lcsc.com/product-detail/USB-Connectors_Amphenol-ICC-10103594-0001LF_C428495.html",
+    "local_path": "research/cases/snapshots/amphenol-10103594-product-page-2026-12-01.html",
+    "sha256": "ee48f5ca14a6da561bb2242a2f0de1f3ab3bc3617e0bc97f9d66c878262a1400",
+    "retrieved_at": "2026-12-01T13:35:10+00:00",
+    "authority": "LCSC distributor product page for the exact Amphenol 10103594-0001LF manufacturer part number",
+    "license_or_terms": "HTML page reuse and redistribution terms were not independently confirmed; retained as a local research snapshot.",
+    "claims": [
+      "The current distributor product page identifies the exact 10103594-0001LF part and links its one-page datasheet at https://www.lcsc.com/datasheet/C428495.pdf.",
+      "The linked datasheet bytes match the already registered 2010 Rev A drawing snapshot with SHA-256 e119d95457dcdcda632b90b3be38ee6ec44b97191be37b54b5b56745e4d5611e."
+    ],
+    "limitations": [
+      "The product page is a distributor source, not a newer manufacturer-hosted drawing.",
+      "The linked 2010 Rev A drawing does not specify the full plug/cable insertion envelope, chassis datum, or board-wide assembly orientation.",
+      "No layout constraint was inferred from product-page prose."
+    ]
+  },
+  {
+    "id": "case-agentdeck-v1-readme",
+    "title": "AgentDeck V1 — README at pinned source commit",
+    "url": "https://github.com/Brillar0101/agentdeck/blob/3fe3ce7d8ace344d536a906a8daf48a3563e52d6/README.md",
+    "local_path": "research/cases/snapshots/agentdeck-v1-3fe3ce7-2026-12-02/README.md",
+    "sha256": "914987d6a5b685068186f6c10841907bec2cc1b6fd4b8dc7550331c838409d04",
+    "retrieved_at": "2026-12-02T01:21:43Z",
+    "authority": "AgentDeck upstream hardware project, pinned Git commit 3fe3ce7d8ace344d536a906a8daf48a3563e52d6",
+    "license_or_terms": "README and documentation are CC-BY-4.0 per upstream LICENSING.md; hardware files use CERN-OHL-S-2.0.",
+    "claims": [
+      "The project identifies V1 as a 95 x 95 mm, four-layer RP2040 board with USB-C power.",
+      "The README reports that the enclosure was modeled and fit-checked in Blender and that STL files were exported.",
+      "The README states that the project has not been manufactured, so its design is not hardware-verified."
+    ],
+    "limitations": [
+      "README status claims do not independently establish physical fit, DRC, USB impedance, thermal performance, or power integrity.",
+      "This is a candidate source for mechanical-constraint research and has not replaced the current RP2040 challenge input."
+    ],
+    "evidence_snippets": [
+      "95 x 95 mm 4-layer RP2040 board",
+      "Modelled and fit-checked in Blender, STLs exported, not yet printed",
+      "Nothing has been manufactured yet"
+    ],
+    "origin_path": "README.md",
+    "revision_commit": "3fe3ce7d8ace344d536a906a8daf48a3563e52d6"
+  },
+  {
+    "id": "case-agentdeck-v1-design",
+    "title": "AgentDeck V1 — hardware design notes at pinned source commit",
+    "url": "https://github.com/Brillar0101/agentdeck/blob/3fe3ce7d8ace344d536a906a8daf48a3563e52d6/v1/DESIGN.md",
+    "local_path": "research/cases/snapshots/agentdeck-v1-3fe3ce7-2026-12-02/v1-DESIGN.md",
+    "sha256": "4ddda3da7e9e5f01282c001be8158086c0cfc3a02261dd15f220ac80ad46f4ec",
+    "retrieved_at": "2026-12-02T01:21:43Z",
+    "authority": "AgentDeck upstream hardware design notes, pinned Git commit 3fe3ce7d8ace344d536a906a8daf48a3563e52d6",
+    "license_or_terms": "Documentation is CC-BY-4.0 per upstream LICENSING.md; referenced hardware files use CERN-OHL-S-2.0.",
+    "claims": [
+      "The notes specify four-layer roles F.Cu signal, In1.Cu solid GND, In2.Cu GND/power, and B.Cu signal, with a 1.6 mm board thickness assumption.",
+      "The notes describe four M2.5 corner mounting holes with 3.0 mm no-copper keepouts and point to a Blender-checked enclosure model.",
+      "The notes state a 90 ohm USB differential target while explicitly describing the 1.6 mm implementation as an impedance compromise.",
+      "The notes do not provide measured USB impedance, production laminate/copper/prepreg confirmation, board thermal targets, or PI acceptance targets."
+    ],
+    "limitations": [
+      "The upstream design notes are designer-authored claims and are not factory approval or physical test evidence.",
+      "No component poses or route geometry from the reference PCB are included in the normalized placement input.",
+      "The enclosure fit check is digital only; the enclosure has not been printed or assembled with a physical board."
+    ],
+    "evidence_snippets": [
+      "F.Cu (signal), In1.Cu (solid GND plane), In2.Cu (GND/power), B.Cu (signal)",
+      "4x M2.5 corner mounting holes",
+      "known impedance compromise"
+    ],
+    "origin_path": "v1/DESIGN.md",
+    "revision_commit": "3fe3ce7d8ace344d536a906a8daf48a3563e52d6"
+  },
+  {
+    "id": "case-agentdeck-v1-license-scope",
+    "title": "AgentDeck — license scope statement at pinned source commit",
+    "url": "https://github.com/Brillar0101/agentdeck/blob/3fe3ce7d8ace344d536a906a8daf48a3563e52d6/LICENSING.md",
+    "local_path": "research/cases/snapshots/agentdeck-v1-3fe3ce7-2026-12-02/LICENSING.md",
+    "sha256": "0dbc31e8faea96d7d728d61e3813c91fba9de603b2d9b4f2fd9162fe2f598cae",
+    "retrieved_at": "2026-12-02T01:21:43Z",
+    "authority": "AgentDeck upstream licensing statement, pinned Git commit 3fe3ce7d8ace344d536a906a8daf48a3563e52d6",
+    "license_or_terms": "Documentation is CC-BY-4.0. The upstream statement identifies board/enclosure source as CERN-OHL-S-2.0 and software as MIT.",
+    "claims": [
+      "Upstream licensing distinguishes software, hardware, and documentation scopes rather than applying the root MIT license to all materials.",
+      "The hardware terms are CERN-OHL-S v2 and the documentation terms are CC-BY-4.0.",
+      "The upstream statement excludes vendor footprints, datasheets, some models, and reference photos from its project licenses."
+    ],
+    "limitations": [
+      "Third-party files remain subject to their own terms and are not included in the retained snapshot set.",
+      "The strong-reciprocal hardware license requires separate review before distributing modified hardware designs or derived products."
+    ],
+    "evidence_snippets": [
+      "Hardware ... CERN-OHL-S v2",
+      "Documentation ... CC-BY-4.0",
+      "Some material ... is not ours to license"
+    ],
+    "origin_path": "LICENSING.md",
+    "revision_commit": "3fe3ce7d8ace344d536a906a8daf48a3563e52d6"
+  },
+  {
+    "id": "case-agentdeck-v1-hardware-license",
+    "title": "AgentDeck V1 — CERN Open Hardware Licence Strongly Reciprocal v2 text",
+    "url": "https://github.com/Brillar0101/agentdeck/blob/3fe3ce7d8ace344d536a906a8daf48a3563e52d6/LICENSES/CERN-OHL-S-v2.txt",
+    "local_path": "research/cases/snapshots/agentdeck-v1-3fe3ce7-2026-12-02/CERN-OHL-S-v2.txt",
+    "sha256": "253ad3f89603e728abfa60c36fbcaf8225cf55c1eab12725f19fb3d74d647f3a",
+    "retrieved_at": "2026-12-02T01:21:43Z",
+    "authority": "AgentDeck upstream hardware license text, pinned Git commit 3fe3ce7d8ace344d536a906a8daf48a3563e52d6",
+    "license_or_terms": "CERN Open Hardware Licence Version 2 - Strongly Reciprocal (CERN-OHL-S-2.0).",
+    "claims": [
+      "The license text is included with the upstream project and corresponds to the hardware scope declared in LICENSING.md."
+    ],
+    "limitations": [
+      "The license text does not grant rights over third-party libraries or source files excluded by the upstream licensing statement."
+    ],
+    "evidence_snippets": [
+      "CERN Open Hardware Licence Version 2 - Strongly Reciprocal"
+    ],
+    "origin_path": "LICENSES/CERN-OHL-S-v2.txt",
+    "revision_commit": "3fe3ce7d8ace344d536a906a8daf48a3563e52d6"
+  },
+  {
+    "id": "case-agentdeck-v1-enclosure-generator",
+    "title": "AgentDeck V1 — parametric enclosure generator at pinned source commit",
+    "url": "https://github.com/Brillar0101/agentdeck/blob/3fe3ce7d8ace344d536a906a8daf48a3563e52d6/v1/enclosure/src/generate_case.py",
+    "local_path": "research/cases/snapshots/agentdeck-v1-3fe3ce7-2026-12-02/generate_case.py",
+    "sha256": "be989b5a1625dbaddaf03932166a79ee27c2d72ce55be7ec52dc7a1616a027e5",
+    "retrieved_at": "2026-12-02T01:27:00Z",
+    "authority": "AgentDeck upstream parametric case source, pinned Git commit 3fe3ce7d8ace344d536a906a8daf48a3563e52d6",
+    "license_or_terms": "The upstream LICENSING.md identifies Python source files as MIT-licensed. Third-party component models remain separately licensed.",
+    "claims": [
+      "The generator documents a 0.40 mm per-side board-to-wall clearance as a loose FDM drop-in fit and models a 1.6 mm PCB thickness.",
+      "The generator describes M2.5 button-head screws, brass heat-set inserts, USB-C plug-shell clearance, a typical cable overmould envelope, and approximately 6 mm insertion depth.",
+      "The cable-overmould dimensions are stated as typical assumptions and are not bound to a selected cable part number."
+    ],
+    "limitations": [
+      "The Blender-generated enclosure is not printed or physically assembled, and the generator was not executed in this project.",
+      "The source contains board-coordinate geometry for its case cutouts. It has not been supplied to the placement optimizer and no component poses or routes are used as design input.",
+      "USB plug and overmould assumptions require a selected mating cable and physical fit check before release."
+    ],
+    "evidence_snippets": [
+      "FIT = 0.40 ... board-to-wall clearance per side",
+      "M2.5 x 8 button head",
+      "typical overmould is ~12 x 6.5 mm",
+      "plug seats fully (6.0mm insertion, needs ~6)"
+    ],
+    "origin_path": "v1/enclosure/src/generate_case.py",
+    "revision_commit": "3fe3ce7d8ace344d536a906a8daf48a3563e52d6"
+  },
+  {
+    "id": "case-koppar-lte-modem-readme",
+    "title": "Koppar LTE modem — README at pinned source commit",
+    "url": "https://github.com/Koppar-AI/koppar-lte-modem/blob/112cc3e7b8e837dd3ebaec7917814ccd45ad42df/README.md",
+    "local_path": "research/cases/snapshots/koppar-lte-modem-112cc3e-2026-12-02/README.md",
+    "sha256": "1959136cc47632f67aeacdb006f3134cc97e90d51491426f36af07f9a86ffb4a",
+    "retrieved_at": "2026-12-02T13:40:53Z",
+    "authority": "Koppar upstream project README at fixed Git commit 112cc3e7b8e837dd3ebaec7917814ccd45ad42df",
+    "license_or_terms": "The repository root LICENSE is CERN-OHL-P v2 for the hardware source. The README references separately hosted LCSC/EasyEDA 3D models for USB-C and SIM footprints; their reuse terms were not established here.",
+    "claims": [
+      "The README describes an RP2040-based four-layer KiCad 10 board and gives a board size of 85 x 65 mm.",
+      "It identifies JLC04161H-3313 and 1.6 mm as the selected four-layer fabrication scenario, with BOM and placement files in the repository.",
+      "It reports assembled Rev B bring-up with USB/audio and fitted-modem functionality. These are upstream-reported test results.",
+      "The README links USB-C and nano-SIM 3D models hosted by LCSC/EasyEDA that are not included in the board source tree."
+    ],
+    "limitations": [
+      "The README does not provide an enclosure CAD model, board-to-chassis datum, or full mating cable access envelope.",
+      "Its stackup and impedance statements are project-specific assumptions, not confirmation of a current fabrication order or measured impedance.",
+      "No thermal acceptance target, board temperature measurement, or PI limit is reported.",
+      "The upstream report does not establish JLCEDA Pro Device, Footprint, or Pin-to-Pad mapping."
+    ],
+    "evidence_snippets": [
+      "RP2040",
+      "4-layer board",
+      "JLC04161H-3313",
+      "The board was built and tested"
+    ],
+    "origin_path": "README.md",
+    "revision_commit": "112cc3e7b8e837dd3ebaec7917814ccd45ad42df"
+  },
+  {
+    "id": "case-koppar-lte-modem-review",
+    "title": "Koppar LTE modem — design review and bring-up notes at pinned source commit",
+    "url": "https://github.com/Koppar-AI/koppar-lte-modem/blob/112cc3e7b8e837dd3ebaec7917814ccd45ad42df/REVIEW.md",
+    "local_path": "research/cases/snapshots/koppar-lte-modem-112cc3e-2026-12-02/REVIEW.md",
+    "sha256": "0400464f11e8ce138294b1557b9d89d5bd8d1295fe5eefa46873cf51f96bfd5d",
+    "retrieved_at": "2026-12-02T13:40:56Z",
+    "authority": "Koppar upstream design review at fixed Git commit 112cc3e7b8e837dd3ebaec7917814ccd45ad42df",
+    "license_or_terms": "The repository root LICENSE is CERN-OHL-P v2 for hardware source. The review refers to manufacturer datasheets and LCSC catalogue items, whose original rights remain with their publishers.",
+    "claims": [
+      "The review describes a 90 ohm-class USB 2.0 pair and an antenna-feed calculation for the selected JLC stackup, then recommends fabrication-side impedance confirmation.",
+      "It records the SIM card mouth at the board edge using the connector-front-end datum and documents assembly orientation review.",
+      "It discusses a 3.8 V supply intended for modem transmit bursts near 2 A and documents a bring-up measurement with no modem fitted at that review date.",
+      "The later README reports additional modem-fitted tests. The two records describe different bring-up dates."
+    ],
+    "limitations": [
+      "The reported antenna impedance is a closed-form estimate with copper thickness neglected. It is not a field-solver result or measured impedance.",
+      "The review contains no board thermal limit or temperature measurement and no explicit PI acceptance threshold.",
+      "The SIM edge datum does not establish a complete enclosure, cable, antenna, or chassis access envelope.",
+      "The review is designer-authored evidence and does not replace independent EDA, electrical, or manufacturing checks."
+    ],
+    "evidence_snippets": [
+      "USB 2.0 pairs",
+      "confirming with the fab's impedance calculator",
+      "the card slot is at the board edge",
+      "3.90 V with no load"
+    ],
+    "origin_path": "REVIEW.md",
+    "revision_commit": "112cc3e7b8e837dd3ebaec7917814ccd45ad42df"
+  },
+  {
+    "id": "case-koppar-lte-modem-license",
+    "title": "Koppar LTE modem — repository hardware license at pinned source commit",
+    "url": "https://github.com/Koppar-AI/koppar-lte-modem/blob/112cc3e7b8e837dd3ebaec7917814ccd45ad42df/LICENSE",
+    "local_path": "research/cases/snapshots/koppar-lte-modem-112cc3e-2026-12-02/LICENSE",
+    "sha256": "d4fefe93d4e64a6478df17654857ebfad512fecd32c7bc06be544f1816830763",
+    "retrieved_at": "2026-12-02T13:40:58Z",
+    "authority": "Koppar upstream LICENSE text at fixed Git commit 112cc3e7b8e837dd3ebaec7917814ccd45ad42df",
+    "license_or_terms": "CERN Open Hardware Licence Version 2 - Permissive (CERN-OHL-P v2).",
+    "claims": [
+      "The pinned repository includes a CERN-OHL-P v2 license file for the hardware source."
+    ],
+    "limitations": [
+      "The license file alone does not establish rights over third-party datasheets, catalogue models, or any file excluded from the upstream license scope.",
+      "No redistribution of third-party USB-C or SIM 3D models is inferred from the repository license."
+    ],
+    "evidence_snippets": [
+      "CERN Open Hardware Licence Version 2 - Permissive"
+    ],
+    "origin_path": "LICENSE",
+    "revision_commit": "112cc3e7b8e837dd3ebaec7917814ccd45ad42df"
+  },
+  {
+    "id": "case-koppar-lte-modem-kicad-manifest",
+    "title": "Koppar LTE modem — KiCad source manifest at pinned commit",
+    "url": "https://github.com/Koppar-AI/koppar-lte-modem/tree/112cc3e7b8e837dd3ebaec7917814ccd45ad42df/board",
+    "local_path": "research/cases/snapshots/koppar-lte-modem-112cc3e-2026-12-02/kicad-source-manifest.json",
+    "sha256": "049ca0852aaf4c0188d5c9d06ced26d6f7c8f5302231f4a68067ef31a4f58a39",
+    "retrieved_at": "2026-12-02T13:47:57Z",
+    "authority": "Koppar upstream KiCad file tree at fixed Git commit 112cc3e7b8e837dd3ebaec7917814ccd45ad42df",
+    "license_or_terms": "Repository hardware license is CERN-OHL-P v2. Local symbol, footprint, and 3D model files are hashed as supplied. Third-party USB-C/SIM render models referenced by the README are outside this file manifest and have separately unresolved terms.",
+    "claims": [
+      "The pinned board tree contains KiCad schematic, PCB, project, design-rule, symbol-library and footprint-library sources plus a local module model.",
+      "The manifest records byte lengths and SHA-256 for each listed file while retaining no KiCad source bodies."
+    ],
+    "limitations": [
+      "This manifest authenticates source bytes and path inventory only. The KiCad records were not parsed for geometry, connectivity, or manufacturing rules.",
+      "The manifest does not establish a JLCEDA Pro native project or Device/Footprint/Pin-to-Pad mapping.",
+      "The standalone USB-C and SIM 3D assets mentioned in the README are not included in this source tree."
+    ],
+    "evidence_snippets": [
+      "board/koppar-lte-modem.kicad_sch",
+      "board/koppar-lte-modem.kicad_pcb",
+      "board/koppar-lte-modem.kicad_pro",
+      "SHA-256 computed from raw HTTP response streams"
+    ],
+    "origin_path": "board/",
+    "revision_commit": "112cc3e7b8e837dd3ebaec7917814ccd45ad42df"
+  },
+  {
+    "id": "case-usbif-micro-b-plug-overmold",
+    "title": "USB-IF Micro-USB Cables and Connectors Specification, Revision 1.01",
+    "url": "https://www.usb.org/document-library/usb-20-specification",
+    "archive_url": "https://www.usb.org/sites/default/files/usb_20_20250603.zip",
+    "archive_sha256": "5fe9c53c04033818af396e8852b3acbca5c3a76ba92fab549fd81cd0ea7b3692",
+    "archive_member": "usb_20_20250603/usb_20_20240927/usb_20_20240927/Micro-USB_final/Micro-USB_1_01.pdf",
+    "local_path": "research/cases/snapshots/usbif-micro-usb-revision-101-2026-12-04.pdf",
+    "sha256": "64157f55767eb32ab0d999e0ddff637744d0feaf316f05203826e7e0b0a9d883",
+    "retrieved_at": "2026-12-04T02:09:02Z",
+    "authority": "USB Implementers Forum, Inc., official USB 2.0 specification bundle",
+    "license_or_terms": "Copyright 2007 USB-IF. PDF p.2 grants reproduction for internal use only. The original PDF and drawing images are excluded from distribution.",
+    "claims": [
+      "Section 4.5.2 requires conforming plug overmolds to respect the specified size and shape constraints. Figure 4-5 on p.18 specifies maximum overall width 10.6 mm and height 8.5 mm for the molded boot of a straight Micro-B plug.",
+      "Figure 4-5 note 3 makes the maximum dimensions mandatory and describes the final exterior configuration as reference."
+    ],
+    "limitations": [
+      "These numbers describe the plug boot at its maximum transverse extent. They do not specify a board-relative swept region, axial boot length, production cable geometry, housing opening, insertion depth, cable bend radius or mounting datums.",
+      "The dimensions apply to Micro-B. The RP2040 Minimal R3/S1 BOM identifies a Micro-B receptacle, while USB-C requires its own interface specification."
+    ],
+    "evidence": [
+      {"locator": "Revision 1.01 (4 April 2007), p.9 §3.5 and p.12 §4.5.2", "claim": "Scope and normative applicability of plug overmold dimensions"},
+      {"locator": "p.18, Figure 4-5, side view, plan view, units block and note 3", "claim": "Dimensional maxima and their status"}
+    ]
   }
 ]

@@ -1,0 +1,50 @@
+{
+  "schema_version": "jlcpcb-impedance-calculation-observation/1.0.0",
+  "observed_at_utc": "2026-12-02T03:07:00Z",
+  "method": "Read-only observation of the JLCPCB public impedance calculator UI after calculating and selecting the JLC04161H-7628 standard stackup result tab.",
+  "sources": {
+    "calculator": "https://jlcpcb.com/pcb-impedance-calculator",
+    "user_guide": "https://jlcpcb.com/help/article/user-guide-to-the-jlcpcb-impedance-calculator"
+  },
+  "inputs": {
+    "board_type": "Rigid",
+    "layer_count": 4,
+    "finished_thickness_mm": 1.6,
+    "internal_copper_weight_oz": 0.5,
+    "external_copper_weight_oz": 1.0,
+    "unit": "mil",
+    "target_impedance_ohm": 90,
+    "signal_type": "Differential Pair (Non coplanar)",
+    "signal_layer": "L1",
+    "top_reference_layer": null,
+    "bottom_reference_layer": "L2",
+    "conductor_spacing_mm": 0.15,
+    "conductor_spacing_mil_entered": 5.9055,
+    "calculator_impedance_tolerance_percent": 0.5
+  },
+  "selected_stackup": {
+    "model_id": "JLC04161H-7628",
+    "designation": "Standard",
+    "nominal_finished_thickness_mm": 1.59,
+    "finished_thickness_tolerance_percent": 10,
+    "prepreg": "7628 RC49%",
+    "prepreg_thickness_mm": 0.2104,
+    "core_material": "Nan Ya Plastics NP-155F",
+    "core_thickness_mm": 1.065,
+    "outer_copper_thickness_mm": 0.035,
+    "inner_copper_thickness_mm": 0.0152
+  },
+  "calculator_output": {
+    "trace_width_mil": 9.74,
+    "trace_width_mm": 0.247396,
+    "trace_spacing_mil_displayed": 5.91,
+    "trace_spacing_mm": 0.150114,
+    "target_impedance_ohm": 90
+  },
+  "limitations": [
+    "The finished-thickness input was 1.6 mm while the selected standard stackup tab identifies nominal finished thickness 1.59 mm ±10%.",
+    "The official guide says 4-to-8-layer calculations assume Nan Ya Plastics NP-155F and states that the correct material must be selected when ordering for the calculated parameters to give accurate impedances.",
+    "The official guide states that displayed values are for reference and may be adjusted. This calculator observation does not establish the actual board order stackup, target-board copper geometry, field-solver result, fabrication signoff, or measured impedance.",
+    "The L2 reference is useful only for a target design whose L2 copper is an associated ground plane and whose route geometry meets the calculator's assumptions."
+  ]
+}

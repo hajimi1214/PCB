@@ -203,6 +203,76 @@
 
 本地证据：`research/cases/snapshots/rp2040-RPI-RP2040-MINIMAL_R3-S1.kicad_pro`；SHA-256：`0d871e3c2f2c76fd2141c46c03371d295adff3d63da2477bc3840ed9aedfe6d6`。权利信息：MIT，包内 LICENSE.txt 明确，Copyright (c) 2026 Raspberry Pi Ltd。。
 
+## case-rp2040-bom
+
+[Raspberry Pi RP2040 Minimal Design Example R3/S1 — BOM](https://datasheets.raspberrypi.com/rp2040/Minimal-KiCAD.zip)
+
+读取时间：2026-11-29。源包 BOM 的 J1 行将 Manufacturer-PN 写为 10103594-0001LF，Manufacturer 写为 Amphenol。
+
+适用限制：
+- BOM 证明原设计选用料号，不证明当前生产修订、封装实物或整机机壳适配。
+
+本地证据：`research/cases/snapshots/rp2040-RPI-RP2040-MINIMAL_R3-S1_BOM.xlsx`；SHA-256：`7388ee7e75a497553225aed9d118cdc4a150b8b552f87e86315d116795273287`。权利信息：随包 MIT 许可。
+
+## case-rp2040-hardware-design-guide
+
+[Hardware design with RP2040 — official hardware design guide](https://datasheets.raspberrypi.com/rp2040/hardware-design-with-rp2040.pdf)
+
+读取时间：2026-11-29T09:20:39Z。35 页指南，revision history 最新项为 24 August 2026。
+
+具体主张：
+- §2.1.2 建议 RP2040 电源脚采用 100 nF 去耦且靠近电源脚，同时展示为 QFN 扇出共享相邻去耦电容的布局取舍。
+- §2.1.3 要求 VREG_IN 和 VREG_OUT 各配置靠近的 1 μF 电容，并满足 ESR 条件。
+- §2.3 建议 XIN/XOUT 晶体回路尽量短，给出 ABM8-272-T3 推荐及负载/驱动条件。
+- §2.4.1 指出 27 Ω USB 串联终端 R3/R4 靠近 RP2040。90 Ω 估算仅针对 1 mm 双层板、0.8 mm 线宽、0.15 mm 间距及全程连续地参考。
+- §2.4.2 描述连接器地脚的回流用途。
+
+适用限制：
+- 定性 proximity 建议仅支持软关系，不导出数值硬阈值。
+- USB 几何估算不适用于本项目签核四层目标阻抗。目标叠层仍需计算和验证。
+- 指南未提供本挑战安装孔机壳基准、该 USB 插头/机壳净空或外部 NCP1117 热校核。
+- §3.5 的孔和 USB keepout 面向 Pico/Pico W 模组载板，不可套用于独立最小板。
+
+本地 PDF 的 SHA-256 为 `51c4f430153fcdbf3209d9b3b41662c8527ff0150bc25777e3fcd6f5221a1c19`。第 2 页标明 Release 2，构建日期为 2026-08-20，标识为 `0444806419d7`。文档采用 CC BY-ND 4.0，版权归 Raspberry Pi Ltd，同页法律说明将资源使用限定于 Raspberry Pi 产品。本项目原件仅本地保存。
+
+## case-usbif-micro-b-plug-overmold
+
+USB-IF《Micro-USB Cables and Connectors Specification》Rev 1.01 的 §4.5.2 要求包胶满足对应图纸。第 18 页图 4-5 的正交视图给出直插 Micro-B 插头模塑护套最大宽度 10.6 mm、最大高度 8.5 mm。图注 3 要求遵守最大尺寸，具体外形为参考。Minimal R3/S1 的 J1 是此类插座。将这个截面用于机壳检查还需要插座到壳体的装配基准、线缆沿插入轴的形状与行程、壳体开口和公差。[USB-IF 官方资料包](https://www.usb.org/document-library/usb-20-specification)
+
+第 2 页仅许可内部复制。规范原件留在 Git 忽略的快照目录；压缩包、PDF 哈希及归档成员路径收录于项目来源清单。[来源清单](../../research/cases/sources.json)
+
+## case-amphenol-10103594-mechanical-drawing
+
+[Amphenol 10103594-0001LF Micro-USB B Receptacle — mechanical drawing](https://www.lcsc.com/datasheet/C428495.pdf)
+
+读取时间：2026-11-28T12:25:01+00:00。LCSC 数据页料号为 C428495，下载的图纸产品号与挑战 BOM 中的 Amphenol 10103594-0001LF 一致。图纸为 2010 Rev A。
+
+具体主张：
+- 展示连接器外形、推荐 PCB pattern、端子布置和 `PCB END` 基准。
+- 推荐图中的信号端子间距 0.65 mm、宽 0.40 mm、长 1.75 mm，与挑战布局输入的 J1 信号焊盘几何吻合。
+- 图示标注前端信号端子/外壳共面度最大 0.08 mm。
+
+适用限制：
+- 这是分销商托管的旧版厂商图纸副本，未独立确认其当前修订状态。
+- 图中没有完整插头插入净空、机壳装配基准、板级朝向选择、全板旋转限制或安装孔机壳坐标。
+- 该资料只能支持 J1 封装和 PCB 端基准，不能单独核准候选布局或整体机械制造规则。
+
+本地证据：`research/cases/snapshots/amphenol-10103594-0001lf-datasheet-2026-11-28.pdf`；SHA-256：`e119d95457dcdcda632b90b3be38ee6ec44b97191be37b54b5b56745e4d5611e`。权利信息：图纸版权/再分发许可未核实，仅作为本地研究快照保存。
+
+### 当前 LCSC 产品页复核 — 2026-12-01
+
+[LCSC 产品页](https://www.lcsc.com/product-detail/USB-Connectors_Amphenol-ICC-10103594-0001LF_C428495.html)仍识别相同的 10103594-0001LF，并链接同一份 LCSC 托管的一页 PDF。下载字节与上述本地 2010 Rev A 图纸 SHA-256 完全一致，未发现更新的制造商托管图纸。产品页只作为当前分销产品身份与资料链接的证据，没有从商品文案导出布局尺寸。
+
+本地 HTML 快照：`research/cases/snapshots/amphenol-10103594-product-page-2026-12-01.html`；SHA-256：`ee48f5ca14a6da561bb2242a2f0de1f3ab3bc3617e0bc97f9d66c878262a1400`。页面再分发条款未核实，保留为本地研究快照。完整来源元数据见 `case-amphenol-10103594-product-page`。
+
+## Samtec TSW 连接器资料使用范围
+
+RP2040 BOM 将 J2 列为 Samtec TSW-102-07-G-S，将 J3/J4 列为 TSW-118-07-L-D。Samtec 当前产品页确认 J2 为 2 针单排、J3/J4 为 36 针双排、0.100 in 通孔系列，并列出 `.230 in` post 与 `.430 in` overall length。TSW-118 页面列出 SSW-118-01-L-D 和 SLW-118-01-L-D 为 mating-product 候选；挑战 BOM 没有指定实际配套插座、电缆或外壳。产品页要求最终设计对照 Series Print。通用 Series Print 与 SSW/TSW 规格书声明未经书面许可不得用于其他工程，因此没有采用它们的尺寸、配合或公差作为本挑战硬约束。
+
+当前官方产品页快照见 `case-samtec-tsw-102-07-g-s-product-page` 与 `case-samtec-tsw-118-07-l-d-product-page`。受限 Series Print 仅作为许可限制的本地记录，没有用于 G1 布局输入、求解器约束或候选晋级。
+
+源 KiCad footprint 几何受该开源包 MIT 许可覆盖，可描述板上封装、焊盘和 courtyard。BOM 与这些 footprint 未指定外部配合插座/线束、机壳净空、孔位相对机壳的基准和整板装配朝向；这些硬约束继续标记为未知。来源记录为 [case-samtec-tsw-102-07-g-s-product-page]、[case-samtec-tsw-118-07-l-d-product-page]、[case-samtec-tsw-series-product-spec-restricted]。
+
 ## case-rp2040-license
 
 [Raspberry Pi RP2040 Minimal Design Example — MIT License](https://datasheets.raspberrypi.com/rp2040/Minimal-KiCAD.zip)
@@ -324,6 +394,52 @@
 - General product prose is not fabrication/DRC evidence.
 
 本地证据：`research/cases/snapshots/adafruit-f405-readme.md`；SHA-256：`0ad7e1e2641e58a8aa9e8bb7e4d280b1096ef7eff49a05d0abfb09af98bf1778`。权利信息：CC BY-SA 3.0; README demands attribution and includes conditions on redistribution.。
+
+## case-hackrf-legacy-footprint-library
+
+[Great Scott Gadgets HackRF One — legacy custom footprint library](https://raw.githubusercontent.com/greatscottgadgets/hackrf/main/hardware/kicad/hackrf.mod)
+
+读取时间：2026-11-28T10:46:17+08:00。GitHub API 的 blob SHA 与下载字节复核一致。
+
+具体主张：
+- HackRF 项目的 footprint library table 将 `hackrf` 命名空间指向此 legacy library；文件包含92个模块，源板所用37个 `hackrf:` footprint 名均存在。
+- 实际符号层只有 `F.SilkS` / legacy layer 21 和 `F.Fab` / layer 25 等图形，没有 courtyard 图元。
+
+适用限制：
+- 此库不能补齐当前 HackRF 板缺失的 placement courtyard 几何，模块封装图形不能自动等同制造间距规则。
+- 源 URL 指向可变分支；本次内容以 SHA-256 和 Git blob SHA 固定。单独引用的 `gsg-modules.pretty` 子模块未完整下载。
+
+本地证据：`research/cases/snapshots/hackrf.mod`；SHA-256：`aae1228c577a7c8adf0c3fa0474abf57bc10928418c7bb5365f51cefc3d4789c`。权利信息：CERN-OHL-P v2 Permissive，以仓库 LICENSE 为准。
+
+## case-gsg-kicad-lib
+
+[Great Scott Gadgets KiCad symbols and modules](https://github.com/greatscottgadgets/gsg-kicad-lib)
+
+读取时间：2026-11-28T11:13:04+08:00。仓库 README 声明其提供 KiCad symbols/modules，LICENSE 为 GNU GPL v2。
+
+具体主张：
+- 从 `gsg-modules.pretty` 只取得 HackRF PCB 明确引用的六个 footprint 文件。`DSN1006-2` 含一个 `F.CrtYd` 图元，其余五个没有 courtyard 图元。
+- 这六个文件只覆盖当前六种引用的 footprint，尚未恢复整个子模块。Courtyard 仍未进入统一 placement input。
+
+适用限制：
+- GPL v2 源码按仓库 LICENSE 管理；调用本地 footprint 的具体布板判断还须核验其 pad/courtyard 与 Board 实例完全一致。
+- 除 `DSN1006-2` 外，这次采集的 footprint 文件不提供 courtyard 图元，无法解除整体 placement geometry unknown。
+
+本地证据：`research/cases/snapshots/gsg-kicad-lib/`；README、LICENSE 和六个 footprint 文件的独立 URL、SHA-256、取得时间与许可状态列于 `research/cases/sources.json`。
+
+## AgentDeck V1 RP2040 机械挑战候选
+
+读取固定 Git 提交 `3fe3ce7d8ace344d536a906a8daf48a3563e52d6` 的 README、V1 设计说明、许可范围和参数化外壳生成器。该项目报告 95 × 95 mm 四层 RP2040 板、1.6 mm 板厚、四个 M2.5 安装点、3.0 mm 无铜区，以及 Blender 外壳配合检查。生成器记录 USB-C 插头壳、典型线缆 overmould 和插入深度假设。此材料比当前 RP2040 Minimal R3 更适于研究板到外壳及连接器配合条件。
+
+适用限制：外壳未打印，配合未做实物验证。USB 90 Ω 仅是设计目标，来源明确称 1.6 mm 板为阻抗折衷。没有完整压合订单参数、热与 PI 目标或板级测试。硬件/外壳采用 CERN-OHL-S-2.0，软件采用 MIT，文档采用 CC-BY-4.0，第三方库另行许可。该板约有百个器件，且其原理图/PCB 映射和若干封装 geometry 仍未通过当前 G1 输入门槛，因此保留为补充候选，暂不替代当前活动 RP2040 输入。来源记录与只读快照见 [research/cases/sources.json](../../research/cases/sources.json) 的 `case-agentdeck-v1-*` 条目。没有把参考板元件坐标或路由输入布局器。
+
+## Koppar LTE Modem RP2040 四层挑战候选
+
+固定提交 112cc3e7b8e837dd3ebaec7917814ccd45ad42df 的 README 描述一块 85 × 65 mm RP2040 四层板，选用 JLC04161H-3313、1.6 mm 叠层，并附 KiCad 10 原理图、PCB、规则、制造和装配输出。仓库 LICENSE 为 CERN-OHL-P v2。独立的上游 Review 记录 USB 90 Ω 类差分对、天线馈线的计算阻抗和 SIM 卡口的板边朝向。README 报告 Rev B 已制造组装，并记载后续装入 EC25 模块后的 USB、音频和 LTE bring-up。
+
+适用限制：这些叠层和阻抗值绑定于其自身方案，不能充当当前订单签核。天线阻抗来自忽略铜厚的闭式计算，Review 建议与工厂计算器核对。未发现外壳 CAD、安装孔到机壳基准、USB/天线线缆包络、板温升数据或 PI 验收阈值。SIM 卡口有板边方向说明，完整装配访问仍需目标机壳与实际配合件。Review 的 2026-11-10 记录时 EC25 尚未装配，较新的 README 另报告装入模块后的测试，状态按各自日期记录。
+
+README 指向 LCSC/EasyEDA 上的 USB-C 和 SIM 3D 模型，这些模型未包含在仓库源文件树中，许可需分别确认。固定 commit 的 KiCad manifest 在 research/cases/snapshots/koppar-lte-modem-112cc3e-2026-12-02/kicad-source-manifest.json 只记录文件路径、大小和 SHA-256。PCB/SCH 源体没有解析或传入布局器，Pro Device/Footprint/Pin-to-Pad 映射仍未验证。来源记录为 case-koppar-lte-modem-readme、case-koppar-lte-modem-review、case-koppar-lte-modem-license 和 case-koppar-lte-modem-kicad-manifest，本候选暂作补充挑战。
 
 ## 关联知识
 

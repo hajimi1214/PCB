@@ -32,3 +32,17 @@ CLI 退出码 0、外层 `ok:true`、HTTP 200、方法存在或一个空数组�
 该空会话处于在线模式；官方 `Offline Client Local Path` 导入明确报“非离线客户端环境无法调用”，没有生成本地副本。未据此上传用户工程到在线账户。需要后续选择可导入的离线测试副本，或由用户明确授权在线新建副本。
 
 工程树、网表/物理焊盘/层和详细 DRC 的成功路径目前以 mock 验证，尚未在目标板上实测。时间戳单位/分辨率没有板级实测，含糊时不通过；SDK 未提供本轮可核实的内容修订号，同一文档在异步读取期间被编辑也无法证明原子快照。首次真实 PCB 验证时必须补齐这些证据，再进入[有限写入与首板验收](first-board-plan.md)。
+
+## 2026-11-22 实际运行证据
+
+JLCEDA Pro 4.1.100 会话中读取过私有原板原生 PCB，并与本地 `.epro2` 抽取的 PCB pad-net 映射核对。全板原生 ratline 为零，缓存 DRC 为 `notChecked`。该对照没有把原理图端的 symbol pin-net 与 PCB 物理焊盘网络做独立等价比较。
+
+JLCEDA Pro 网页版 4.1.105 对已有测试副本完成 141 项 fresh DRC，0 个问题。Gerber 窗口显示生成成功，本地文件和 CAM 内容未核验。另一项原生 router job 返回 ID 后停在约 1%，之后确认取消终态。MCP 正常路由完成和本地制造导出仍缺真实成功路径。当前 `.mcp.json` 与 server catalog 对应 34 个 PCB 工具，接口数不代表真实功能已逐项验收。`pcb_eda_connectivity` 可在精确关联的 SCH 页只读导出原理图网表，并保存带 SHA-256 的捕获回执；`pcb_ir_compare_schematic_netlist` 核验回执中的工程、Board、SCH 页身份后，与归档 PAD_NET 多重集比较。第二阶段 IR 结果和证据边界见[第二阶段交付报告](../../docs/phase-2-report.md)。
+
+2026-11-23 阶段二接受时，在新建并随后关闭的 Pro 4.1.100 headless session 中打开目标工程，只读捕获 Board 关联 SCH 页和 PCB 原生网表。两份 capture receipt 的项目/文档身份、固定 action SHA 与文件哈希均通过；SCH-native 对 archive PAD_NET 为 512/512 exact match，PCB-native 对 archive PAD_NET 也为 512/512。该结果验证网络声明，不验证几何铜连通或 DRC。
+
+## 2026-11-23 制造导出与清理校验
+
+在一个已登记的四层测试副本上，真实 fixed manufacturing action 运行 fresh native DRC 后读取到零违规、原生 ratline 为零、15 个铺铜边界的 93 个填充区域均有效。Gerber ZIP 为18个成员，结构识别到4层铜、板框和钻孔；BOM 有53个器件行和136个位号，坐标文件有156个器件记录且以 `mm` 为单位。136个 BOM 位号均包含于坐标文件，另有20个坐标记录没有 BOM 项，装配属性尚未验证。存档板 PAD_NET 与实时 PCB-native netlist 512/512 exact match。该比较仅覆盖声明网络，不是几何短路/连通证明。
+
+首轮制造 action 已将文件保存至本地，但第一次本地解析因未接受 `mm` 单位后缀而未写成功 manifest。适配坐标单位并补齐真实回归后，重用原文件完成结构校验和带来源说明的恢复 manifest，旧失败目录与原输出未覆盖。原生导出回执没有保存在首轮失败结果中。固定 Board 清理动作返回成功，之后项目树检查发现克隆 PCB/SCH 文档仍存在。用户授权后，通过 EDA UI 删除这两个精确孤立文档，并由只读项目树与 cleanup action 确认原 Board/PCB/SCH 保留且克隆文档已移除。CAM、DFM、native archive reopen 与功能验收仍未完成，完整记录位于忽略目录 `local/drawing/exports/`。

@@ -40,6 +40,46 @@
 
 本地证据：`research/rules/snapshots/jlc-impedance.html`；SHA-256：`342cf8e98d411aee0e41f3e7abdd1a59561ab8aa3d3059683e5a9fd86b0efdda`。许可/条款：原发布者保留版权；未确认允许再分发全文。完整快照与提取文本仅本地研究，公共仓库只发布 URL、哈希、短证据和原创综合。。
 
+### rules-jlc-impedance-stackup-recheck-2026-12-01
+
+[JLCPCB Controlled Impedance PCB Layer Stackup — live recheck](https://jlcpcb.com/impedance)
+
+读取时间：2026-12-01T13:54:31Z。当前页面枚举出 18 个四层阻抗叠层型号。`JLC04161H-7628` 示例列出 7628*1 prepreg 0.21040 mm、core 1.065 mm；`JLC04161H-3313` 列出 3313*1 prepreg 0.09940 mm、core 1.265 mm。两个示例都显示外层铜 0.035 mm、内层铜 0.0152 mm。
+
+适用限制：不同介质厚度影响目标阻抗几何，页面没有选择本项目订单叠层；当前没有可用于四层 USB 阻抗签核的目标线宽、间距或生产计算结果。
+
+本地证据：`research/rules/snapshots/jlc-impedance-2026-12-01.html`；SHA-256：`ce878202dc6a91d6154aa032056206faba53dcff38906a17401501a129941fcf`。提取文本为 `research/rules/snapshots/jlc-impedance-2026-12-01.txt`。许可条款未确认，完整页面只保存在本地。
+
+### rules-jlc-impedance-calculator-guide-2026-12-02
+
+[User Guide to the JLCPCB Impedance Calculator](https://jlcpcb.com/help/article/user-guide-to-the-jlcpcb-impedance-calculator)
+
+读取时间：2026-12-02T03:07:00Z。JLCPCB 官方指南说明计算器的输入项涵盖层数、成品板厚、铜厚、阻抗目标、差分线距及共面线到地铜的间隙。它指出 4–8 层计算采用 Nan Ya Plastics NP-155F，并要求订板时选对材料以使计算参数准确。指南称显示值仅供参考，未来可能调整。
+
+适用限制：该计算器指南不构成订单叠层确认、目标板 SI 签核或阻抗实测。4–8 层计算的 NP-155F 材料假设必须与实际所选栈层对应。
+
+本地证据：`research/rules/snapshots/jlc-impedance-calculator-guide-2026-12-02.html`；SHA-256：`f33cb44092bd884c4ed967bfa10f9dfb34eca51e074bfc1651ca1c5404f60409`。完整页面只保存在本地，未确认再分发许可。
+
+### rules-jlc-impedance-calculator-rp2040-7628-2026-12-02
+
+[JLCPCB Impedance Calculator](https://jlcpcb.com/pcb-impedance-calculator)
+
+读取时间：2026-12-02T03:07:00Z。通过公开官方页面 UI 以 Rigid、4 层、1.6 mm 输入厚度、内铜 0.5 oz、外铜 1 oz、90 Ω 非共面差分对、L1 信号参考 L2、0.15 mm 导体间距计算。在 `JLC04161H-7628 (Standard)` 结果页（标称成品厚度 1.59 mm ±10%）读取到线宽 9.74 mil / 0.247396 mm，线距页面显示 5.91 mil / 约 0.15 mm。所选栈层表显示 7628 RC49% 0.2104 mm prepreg、1.065 mm core、外铜 0.035 mm 和内铜 0.0152 mm。
+
+适用限制：这是给公开 MCU 挑战使用的条件性工程假设，计算器厚度输入 1.6 mm 与选中模型的名义 1.59 mm 有细微差异。官方指南对 4–8 层计算假设 NP-155F，且称结果是参考值；实际订单材料/层叠需对应核实。此记录不证明用户订单栈层、参考平面连续、制造阻抗容差或实测阻抗。完整可追溯输入、输出及限制见 `research/rules/jlc-impedance-calculator-result-2026-12-02.json`。
+
+本地计算器快照：`research/rules/snapshots/jlc-impedance-calculator-page-2026-12-02.html`；SHA-256：`2fa784ddb2bcd1b340856d1c29b6ae1114abc34d305d2cc154747da4247894ff`。计算观察回执 SHA-256：`ebdbffa908a7082192351a76621c69db55a51c86f631cf62b854c886229896d7`。页面仅本地保存，未确认再分发许可。
+
+### rules-onsemi-ncp1117-thermal-datasheet
+
+[NCP1117 / NCP1117ST33T3G Datasheet — onsemi](https://www.onsemi.com/download/data-sheet/pdf/ncp1117-d.pdf)
+
+读取时间：2026-12-01T13:58:21Z。官方数据手册的 p.2 针对 SOT-223 Case 318H 以 minimum-size pad 测得 RθJA 160 °C/W，并列 RθJC 15 °C/W，最大结温 150 °C、工作环境范围 0–125 °C。p.9 要求输出电容至少 4.7 µF 且 ESR 满足数据手册区间；p.10 给出 PD=(TJ(max)-TA)/RθJA，并指出实际 RθJA 随铜图形、相邻热源与气流变化，最终产品热边界需量化测试。
+
+适用限制：挑战 BOM 的 U1 是 NCP1117ST33T3G SOT-223，但缺少负载/压降、环境温度、铜面积/层叠、气流/外壳和允许结温，不能直接得到 PCB 布局距离或板级热通过结论。BOM 的 10 µF 标称值也不能证明实际偏压与温度下的电容量和 ESR。
+
+本地证据：`research/rules/snapshots/onsemi-ncp1117-datasheet-2026-12-01.pdf`；SHA-256：`d51e724955aba04f24068464a940c122ac366d60ba191dcc3271e2e116a62ecd`。提取文本：`research/rules/snapshots/onsemi-ncp1117-datasheet-2026-12-01.txt`。版权属于 onsemi，未发现单独再分发许可，完整 PDF 仅保留本地研究。
+
 ### rules-jlc-assembly
 
 [PCB Manufacturing & Assembly Capabilities - JLCPCB](https://jlcpcb.com/capabilities/pcb-assembly-capabilities)
@@ -187,3 +227,9 @@
 已读PDF pp.1、6、10–14：多层原型差异、最终封装、去耦与参考地、原厂评估板。AD8001示例参数不能外推为MCU默认；p.6铣板几何不是现代板厂能力。详细推导见[有限写入与案例迁移](../concepts/bounded-drawing.md)。
 
 完整PDF 1086799字节、15页；SHA-256 `b2081d6d31029cd79fb2f8415f9d7bd8730f723cc32ff81429fe546a78ef4983`。首个截断版本不计有效来源，完整快照仅本地保留，版权归ADI。
+
+### rules-rp2040-datasheet-release13-2026-12-02
+
+[RP2040 Datasheet Release 13](https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf)，Build date 19 November 2026。PDF pp.599–600 Table 658 reports seconds-averaged chip rail current in four named software conditions. BOOTSEL active is DVDD 9.4/14.7 mA typical/max average, IOVDD 1.2/4.3 mA and USB_VDD 1.4/2.0 mA. The note distinguishes a typical device at room/nominal conditions from a worst-case device across temperature and voltage.
+
+These rows do not model firmware not listed, instantaneous transients, the external flash, expansion-header loads or the complete board. They do not supply a target thermal or PI limit. The PDF states CC BY-ND 4.0 and restricts use of Raspberry Pi resources to use with Raspberry Pi products. The snapshot is retained for this RP2040 challenge only and is not a source for unrelated board designs. Full hash, page locators, evidence and limitations are recorded in [the rule source manifest](../../research/rules/sources.json).

@@ -1,6 +1,21 @@
 // Resume one exact imported-reference Board creation using registered orphan PCB/schematic IDs.
 const a=__CLI__.args||{};const api=typeof eda==="undefined"?null:eda;
 const fail=(status,reason,extra={})=>({ok:false,status,reason,...extra});
+const waitForImportedComponents=async(projectUuid,pcbUuid)=>{
+  let components=[];
+  for(let attempt=0;attempt<40;attempt++){
+    const projectNow=await api.dmt_Project.getCurrentProjectInfo();
+    const focusNow=await api.dmt_SelectControl.getCurrentDocumentInfo();
+    if(projectNow?.uuid!==projectUuid||focusNow?.uuid!==pcbUuid||
+        focusNow?.parentProjectUuid!==projectUuid||focusNow?.documentType!==3)
+      return {status:"target_mismatch",components};
+    components=await api.pcb_PrimitiveComponent.getAll();
+    if(!Array.isArray(components))return {status:"incomplete",components};
+    if(components.length>0)return {status:"observed",components};
+    if(attempt<39)await new Promise(resolve=>setTimeout(resolve,500));
+  }
+  return {status:"timed_out",components};
+};
 try{
   for(const [group,method] of [["dmt_Project","getCurrentProjectInfo"],["dmt_Project","waitForReady"],
     ["dmt_Board","getAllBoardsInfo"],["dmt_Board","createBoard"],["dmt_Pcb","getAllPcbsInfo"],
@@ -17,7 +32,8 @@ try{
   if(!Array.isArray(boards)||!Array.isArray(pcbs)||!Array.isArray(schematics)||boards.length>64||pcbs.length>128||schematics.length>128)
     return fail("unsupported","Project document inventory is invalid or exceeds local limits");
   const source=boards.filter(board=>board?.parentProjectUuid===project.uuid&&board?.name===a.source_board_name&&board?.pcb?.uuid===a.source_pcb_uuid);
-  if(source.length!==1||a.layout_pcb_uuid===a.source_pcb_uuid||a.layout_schematic_uuid===a.source_schematic_uuid||
+  if(source.length!==1||source[0].schematic?.uuid!==a.source_schematic_uuid||
+      a.layout_pcb_uuid===a.source_pcb_uuid||a.layout_schematic_uuid===a.source_schematic_uuid||
       !pcbs.some(pcb=>pcb.uuid===a.source_pcb_uuid&&pcb.parentProjectUuid===project.uuid)||
       !pcbs.some(pcb=>pcb.uuid===a.layout_pcb_uuid&&pcb.parentProjectUuid===project.uuid)||
       !schematics.some(schematic=>schematic.uuid===a.layout_schematic_uuid&&schematic.parentProjectUuid===project.uuid))
@@ -47,14 +63,13 @@ try{
   const importResults=[];
   if(!Array.isArray(components))return fail("incomplete","Fresh PCB component inventory is invalid");
   if(components.length===0){
-    let imported=await api.pcb_Document.importChanges(a.layout_schematic_uuid,true);
+    const imported=await api.pcb_Document.importChanges(a.layout_schematic_uuid,true);
     importResults.push({explicit_schematic_uuid:true,force:true,result:imported===true});
-    components=await api.pcb_PrimitiveComponent.getAll();
-    if(imported!==true&&Array.isArray(components)&&components.length===0){
-      imported=await api.pcb_Document.importChanges(undefined,true);
-      importResults.push({explicit_schematic_uuid:false,force:true,result:imported===true});
-      components=await api.pcb_PrimitiveComponent.getAll();
-    }
+    components=imported===true?
+      (await waitForImportedComponents(project.uuid,a.layout_pcb_uuid)).components:await api.pcb_PrimitiveComponent.getAll();
+    if(imported!==true)return fail("partial","Explicit schematic import returned false; do not retry this PCB",
+      {layout_pcb_uuid:a.layout_pcb_uuid,import_results:importResults,component_count:components?.length??null,
+       import_returned:false});
   }
   const lines=await api.pcb_PrimitiveLine.getAll(),vias=await api.pcb_PrimitiveVia.getAll();
   const outlines=await api.pcb_PrimitivePolyline.getAll("",11),nets=await api.pcb_Net.getAllNetsName();
@@ -66,12 +81,13 @@ try{
   if(sourceAfter.length!==1||!Array.isArray(components)||components.length===0||!Array.isArray(nets)||nets.length===0||
       !Array.isArray(lines)||!Array.isArray(vias)||!Array.isArray(outlines))
     return fail("partial","Fresh schematic import did not produce a complete component/net inventory",
-      {importResults,component_count:components?.length??null,net_count:nets?.length??null,source_board_still_present:sourceAfter.length===1});
+      {importResults,component_count:components?.length??null,net_count:nets?.length??null,source_board_still_present:sourceAfter.length===1,
+       import_returned:importResults.length>0&&importResults[importResults.length-1]?.result===true});
   return {ok:true,status:"fresh_board_ready",project_uuid:project.uuid,source_board_name:a.source_board_name,
     source_pcb_uuid:a.source_pcb_uuid,source_board_still_present:true,
     source_board_association_intact:sourceAfter[0].schematic?.uuid===a.source_schematic_uuid,
     layout_board_name:boardName,layout_pcb_uuid:a.layout_pcb_uuid,layout_schematic_uuid:a.layout_schematic_uuid,
-    component_count:components.length,net_count:nets.length,import_results:importResults,
+    component_count:components.length,net_count:nets.length,import_returned:importResults.length===0||importResults[importResults.length-1]?.result===true,import_results:importResults,
     existing_track_count:lines.length,existing_via_count:vias.length,existing_outline_count:outlines.length,
     layout_ready_for_placement:lines.length===0&&vias.length===0&&outlines.length===0,layout_copied:false};
 }catch(error){return fail("rejected",String(error?.message??error));}

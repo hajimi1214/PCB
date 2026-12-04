@@ -1,0 +1,447 @@
+[
+  {
+    "id": "algorithm-lee-1961",
+    "title": "An Algorithm for Path Connections and Its Applications",
+    "url": "https://doi.org/10.1109/tec.1961.5219222",
+    "local_path": "research/algorithms/snapshots/lee-1961-crossref.json",
+    "sha256": "25b5a2864abdc001bfb43573fa59557bdb0d1ea24e73df4d6a2c9095aac1c412",
+    "retrieved_at": "2026-11-22T13:11:28+00:00",
+    "authority": "Original IEEE publication metadata through Crossref",
+    "license_or_terms": "Bibliographic metadata snapshot only. Full text was not retrieved.",
+    "claims": ["Foundational path-connection algorithm reference used for the classical maze-routing lineage."],
+    "limitations": ["The paper full text was not accessed. No empirical PCB performance claim is based on this record."],
+    "evidence": [{"locator": "Crossref title and publication record", "paraphrase": "Original publication metadata for Lee's path-connection algorithm."}]
+  },
+  {
+    "id": "algorithm-astar-1968",
+    "title": "A Formal Basis for the Heuristic Determination of Minimum Cost Paths",
+    "url": "https://doi.org/10.1109/tssc.1968.300136",
+    "local_path": "research/algorithms/snapshots/astar-1968-crossref.json",
+    "sha256": "407bc22812f8bff2a2c5fe78ce811d6c7c6bec53c3f2299c203fa678adf3bcef",
+    "retrieved_at": "2026-11-22T13:11:28+00:00",
+    "authority": "Original IEEE publication metadata through Crossref",
+    "license_or_terms": "Bibliographic metadata snapshot only. Full text was not retrieved.",
+    "claims": ["Foundational A-star search reference."],
+    "limitations": ["The paper full text was not accessed. A-star's optimality conditions are stated as algorithmic background, not as a PCB result."],
+    "evidence": [{"locator": "Crossref title and publication record", "paraphrase": "Original publication metadata for heuristic minimum-cost path search."}]
+  },
+  {
+    "id": "algorithm-pathfinder-1995",
+    "title": "PathFinder: A Negotiation-Based Performance-Driven Router for FPGAs",
+    "url": "https://doi.org/10.1109/fpga.1995.242049",
+    "local_path": "research/algorithms/snapshots/pathfinder-1995-crossref.json",
+    "sha256": "29449fe0ff92b2b042080faae96dc66d6db079e27200c0112a9ffbba70cd12ff",
+    "retrieved_at": "2026-11-22T13:11:28+00:00",
+    "authority": "Original ACM/IEEE publication metadata through Crossref",
+    "license_or_terms": "Bibliographic metadata snapshot only. Full text was not retrieved.",
+    "claims": ["Negotiated congestion reference from FPGA routing, considered as a transferable search pattern only."],
+    "limitations": ["FPGA routing resources are structured switch graphs and differ materially from free-form PCB geometry."],
+    "evidence": [{"locator": "Crossref title and publication record", "paraphrase": "Publication title identifies negotiation-based FPGA routing."}]
+  },
+  {
+    "id": "placement-multiconstraint-2024",
+    "title": "Automatic Multi-Constraint Placement of Printed Circuit Board",
+    "url": "https://doi.org/10.1109/icccas62034.2024.10652855",
+    "metadata_url": "https://api.semanticscholar.org/graph/v1/paper/DOI:10.1109/icccas62034.2024.10652855?fields=title,year,abstract,openAccessPdf,citationCount,publicationTypes,publicationVenue",
+    "local_path": "research/algorithms/snapshots/multi-constraint-placement-semanticscholar.json",
+    "sha256": "89aa9e763524ab563beae63ce3bff5dae343940f2e7615e4a2183eee781bf67d",
+    "retrieved_at": "2026-11-22T13:11:28+00:00",
+    "authority": "IEEE conference paper metadata and abstract mirror",
+    "license_or_terms": "Abstract metadata only. Publisher paper not retrieved or redistributed.",
+    "claims": ["The abstract describes B-star-tree and simulated-annealing placement, irregular-outline obstacle handling, and industrial-case experiments."],
+    "limitations": ["Only the abstract was reviewed. Benchmark composition, constraints, and reported results could not be independently audited."],
+    "evidence": [{"locator": "Abstract", "paraphrase": "The proposed placement method combines B-star-tree representation and simulated annealing."}]
+  },
+  {
+    "id": "placement-modern-2026",
+    "title": "Modern Automatic PCB Placement With Complex Constraints",
+    "url": "https://doi.org/10.1109/tcad.2025.3618936",
+    "metadata_url": "https://api.semanticscholar.org/graph/v1/paper/DOI:10.1109/tcad.2025.3618936?fields=title,year,abstract,openAccessPdf,citationCount,publicationTypes,publicationVenue",
+    "local_path": "research/algorithms/snapshots/modern-pcb-placement-semanticscholar.json",
+    "sha256": "d6ec936656c24788d0a8f7539df133bf840dced5badeeaa963fa64e0286994c7",
+    "retrieved_at": "2026-11-22T13:11:28+00:00",
+    "authority": "IEEE journal paper metadata and abstract mirror",
+    "license_or_terms": "Abstract metadata only. Publisher paper not retrieved or redistributed.",
+    "claims": ["The abstract describes simulated-annealing pad alignment, force-directed placement from power-flow anchors, and window-based legalization."],
+    "limitations": ["Only the abstract was reviewed. Routability improvements quoted by the authors have not been independently reproduced."],
+    "evidence": [{"locator": "Abstract", "paraphrase": "The framework explicitly combines global placement, pad alignment, and legality-oriented legalization."}]
+  },
+  {
+    "id": "routing-aco-2024",
+    "title": "Automatic Routing of Printed Circuit Board Traces Using Ant Colony Optimization Algorithm",
+    "url": "https://doi.org/10.1109/la-cci62337.2024.10814812",
+    "metadata_url": "https://api.semanticscholar.org/graph/v1/paper/DOI:10.1109/la-cci62337.2024.10814812?fields=title,year,abstract,openAccessPdf,citationCount,publicationTypes,publicationVenue",
+    "local_path": "research/algorithms/snapshots/aco-routing-semanticscholar.json",
+    "sha256": "ef593207c815927c2e0d57b9137de1cedfda46c92fa13565e8ca609ad9d08cb8",
+    "retrieved_at": "2026-11-22T13:11:28+00:00",
+    "authority": "IEEE conference paper metadata and abstract mirror",
+    "license_or_terms": "Abstract metadata only. Publisher paper not retrieved or redistributed.",
+    "claims": ["The abstract describes grid-based ant-colony routing aimed at trace-length matching and reports three test scenarios."],
+    "limitations": ["Abstract-level evidence only. It does not establish general board completion, full DRC, SI, or manufacturing quality."],
+    "evidence": [{"locator": "Abstract", "paraphrase": "The objective combines trace intersections and length difference in three scenarios."}]
+  },
+  {
+    "id": "routing-d3qn-2024",
+    "title": "Reinforcement Learning Based PCB Routing Using Dueling Double Deep Q Network",
+    "url": "https://doi.org/10.1109/icicm63644.2024.10814351",
+    "metadata_url": "https://api.semanticscholar.org/graph/v1/paper/DOI:10.1109/icicm63644.2024.10814351?fields=title,year,abstract,openAccessPdf,citationCount,publicationTypes,publicationVenue",
+    "local_path": "research/algorithms/snapshots/d3qn-routing-semanticscholar.json",
+    "sha256": "99fdb1a49295dcfe0d6c8f7d642a179fe909e96e23dd34e4dc543613d263247b",
+    "retrieved_at": "2026-11-22T13:11:28+00:00",
+    "authority": "IEEE conference paper metadata and abstract mirror",
+    "license_or_terms": "Abstract metadata only. Publisher paper not retrieved or redistributed.",
+    "claims": ["The abstract describes local-observation multi-agent D3QN routing."],
+    "limitations": ["Task corpus, action representation, independent rule checking, and reproducibility could not be audited from the abstract."],
+    "evidence": [{"locator": "Abstract", "paraphrase": "The work frames routing as local-observation multi-agent reinforcement learning."}]
+  },
+  {
+    "id": "routing-sernet-2024",
+    "title": "SER-NET: A Neuralized PCB Simultaneous Escape Routing Method Using Deep Reinforcement Learning",
+    "url": "https://doi.org/10.1109/icicm63644.2024.10814469",
+    "metadata_url": "https://api.semanticscholar.org/graph/v1/paper/DOI:10.1109/icicm63644.2024.10814469?fields=title,year,abstract,openAccessPdf,citationCount,publicationTypes,publicationVenue",
+    "local_path": "research/algorithms/snapshots/sernet-escape-semanticscholar.json",
+    "sha256": "6a2faf835a173bd4d43b015c8861fd6deca95870ff7f0bce52665058bde5dc1a",
+    "retrieved_at": "2026-11-22T13:11:28+00:00",
+    "authority": "IEEE conference paper metadata and abstract mirror",
+    "license_or_terms": "Abstract metadata only. Publisher paper not retrieved or redistributed.",
+    "claims": ["The abstract describes learning-based simultaneous escape routing with endpoint assignment and a negotiation router."],
+    "limitations": ["The task is dense IC escape routing. Abstract claims are not evidence for complete MCU board routing."],
+    "evidence": [{"locator": "Abstract", "paraphrase": "The method separates escape endpoint assignment from end-to-end routing."}]
+  },
+  {
+    "id": "routing-stgat-2026",
+    "title": "ST-GAT: A Spatial-Temporal Graph Attention Network for Multi-Agent Reinforcement Learning-Based PCB Routing",
+    "url": "https://doi.org/10.1109/ecie69549.2026.11565623",
+    "metadata_url": "https://api.semanticscholar.org/graph/v1/paper/DOI:10.1109/ecie69549.2026.11565623?fields=title,year,abstract,openAccessPdf,citationCount,publicationTypes,publicationVenue",
+    "local_path": "research/algorithms/snapshots/stgat-routing-semanticscholar.json",
+    "sha256": "d3d1c616b13cdd401efbdc4355fca74a62f3311e8a7d8165a0916adef8d7cd1f",
+    "retrieved_at": "2026-11-22T13:11:28+00:00",
+    "authority": "IEEE conference paper metadata and abstract mirror",
+    "license_or_terms": "Abstract metadata only. Publisher paper not retrieved or redistributed.",
+    "claims": ["The abstract describes a graph-attention multi-agent routing proposal evaluated by its authors on ISPD benchmark suites."],
+    "limitations": ["Very recent abstract-only evidence. Board technology, benchmark mapping, and reported comparisons require full-paper review."],
+    "evidence": [{"locator": "Abstract", "paraphrase": "The proposal models routing as decentralized multi-agent decision-making over a dynamic heterogeneous graph."}]
+  },
+  {
+    "id": "ai-pcbrouteagent-2026",
+    "title": "PCBRouteAgent: How Close Are LLM Agents to Becoming PCB Routing Engineers?",
+    "url": "https://arxiv.org/abs/2611.08175v2",
+    "local_path": "research/algorithms/snapshots/pcbrouteagent-2611.08175v2.pdf",
+    "text_path": "research/algorithms/snapshots/pcbrouteagent-2611.08175v2.txt",
+    "sha256": "482aa9a93a3ebdf28edb346cead714ca67598b66b4b43efe7d302a4124ce3edd",
+    "retrieved_at": "2026-11-22T13:11:28+00:00",
+    "authority": "Author preprint on arXiv, version 2",
+    "license_or_terms": "Preprint rights remain with authors or rights holders. Full copy retained in ignored local research snapshots only.",
+    "claims": ["Sections 3-5 describe a global routing planner, KiCad native push-and-shove execution, bounded recovery, and PCBWorld-Bench evaluation."],
+    "limitations": ["Preprint, not peer-reviewed here. Benchmark is predominantly two-layer. Authors document a differential-pair failure and weak large-board clean-pass results."],
+    "evidence": [
+      {"locator": "pp. 10-16, Experimental Setup, Results, and Conclusion", "paraphrase": "Evaluation uses 128 synthetic D2 boards, 99 D3-A, 10 D3-B, and 10 D3-C boards with KiCad engine scoring."},
+      {"locator": "p. 15, Remaining gap to PCB engineering", "short_quote": "completes all 55 connections but routes D+ and D- independently"}
+    ]
+  },
+  {
+    "id": "ai-pcbrouteagent-code",
+    "title": "PCBRouteAgent official implementation README",
+    "url": "https://raw.githubusercontent.com/chip-ai-agent/PCBRouteAgent/main/README.md",
+    "local_path": "research/algorithms/snapshots/pcbrouteagent-readme.md",
+    "sha256": "a556f31bcc57eed4094a02692ba8731e08ae6c693c0453408acb9c151fcef385",
+    "retrieved_at": "2026-11-22T13:11:28+00:00",
+    "authority": "Author-maintained public repository",
+    "license_or_terms": "README declares BSD 3-Clause for repository. Confirm notices and submodule licenses before reuse.",
+    "claims": ["The agent calls KiCad's native router through PCBWorld and requires benchmark data and an external model API."],
+    "limitations": ["README is mutable and no code was installed or run. Its workflow is not a JLCEDA integration."],
+    "evidence": [{"locator": "Method, Installation, and License", "paraphrase": "The project depends on PCBWorld submodules, test splits, and a model API."}]
+  },
+  {
+    "id": "ai-omnirouting-2026",
+    "title": "OmniRouting: A Semantic-Coupled Multimodal Benchmark for Constraint-Aware Spatial Reasoning in PCB Routing",
+    "url": "https://arxiv.org/abs/2608.04434v1",
+    "local_path": "research/algorithms/snapshots/omnirouting-2608.04434v1.pdf",
+    "text_path": "research/algorithms/snapshots/omnirouting-2608.04434v1.txt",
+    "sha256": "b60711d7749b771ff6bb4e3329d5bd0c53238fbdba3fc1caf1b6daba5370159f",
+    "retrieved_at": "2026-11-22T13:11:28+00:00",
+    "authority": "Author preprint on arXiv, version 1",
+    "license_or_terms": "Preprint rights remain with authors or rights holders. Full copy retained in ignored local research snapshots only.",
+    "claims": ["The paper proposes multimodal PCB routing tasks covering connectivity, rule compliance, electrical intent, and tool use."],
+    "limitations": ["Preprint. The authors state that the dataset will be released, availability and licenses were not verified, and the evaluation engine is an author implementation."],
+    "evidence": [
+      {"locator": "pp. 2-4, Benchmark Construction and Evaluation Metrics", "paraphrase": "The preprint describes 1,681 schematic-linked two-to-eight-layer designs and explicitly separates absolute legality from similarity to an expert route."},
+      {"locator": "p. 7, Main Results and Findings", "paraphrase": "The authors report large gaps between current model results and the human reference and warn that high file-load rate does not imply complete routing."}
+    ]
+  },
+  {
+    "id": "ai-rac-2026",
+    "title": "RAC: A Relational Agent Contract for Constraint-Governed Engineering Tasks",
+    "url": "https://arxiv.org/abs/2610.20935v1",
+    "local_path": "research/algorithms/snapshots/rac-2610.20935v1.pdf",
+    "text_path": "research/algorithms/snapshots/rac-2610.20935v1.txt",
+    "sha256": "a1ba6a3a972dfc003803eba7c1c392fa821d5748ddcadda5e28d7a9be28ee99b",
+    "retrieved_at": "2026-11-22T13:11:28+00:00",
+    "authority": "Author preprint on arXiv, version 1",
+    "license_or_terms": "Preprint rights remain with authors or rights holders. Full copy retained in ignored local research snapshots only.",
+    "claims": ["The paper assigns semantic relations to the agent, geometric realization to domain tools, and artifact checking to independent verifiers."],
+    "limitations": ["The 98-task PCB suite and its checker coverage are author-defined. Its pass percentages are not evidence for general production PCB quality."],
+    "evidence": [
+      {"locator": "pp. 3-5, Evaluation of RAC with PCB Layout Synthesis", "paraphrase": "The paper reports 98 PCB tasks over six seeds and measures clean pass against its listed predicates."},
+      {"locator": "p. 9, Limitations", "paraphrase": "The authors bound validity by the correctness and coverage of the realizer and independent checker."}
+    ]
+  },
+  {
+    "id": "ai-rf-workflow-2026",
+    "title": "From Prompt to Prototype: Towards a Frontier LLM Driven RF Engineering Workflow",
+    "url": "https://arxiv.org/abs/2608.31006v1",
+    "local_path": "research/algorithms/snapshots/llm-rf-workflow-2608.31006v1.pdf",
+    "text_path": "research/algorithms/snapshots/llm-rf-workflow-2608.31006v1.txt",
+    "sha256": "dc542f360834b42c32d13d6ccdbfaff61d84f885790bb27747ddbd9ac727e6c1",
+    "retrieved_at": "2026-11-22T13:11:28+00:00",
+    "authority": "Author preprint on arXiv, version 1",
+    "license_or_terms": "Preprint rights remain with authors or rights holders. Full copy retained in ignored local research snapshots only.",
+    "claims": ["The paper describes a GNSS antenna and LNA workflow using CST, ADS, and KiCad with machine-checkable gates and engineer review."],
+    "limitations": ["The prototype was pending fabrication and measurement in the paper. RF-specific tools and expert review are central to the result."],
+    "evidence": [
+      {"locator": "pp. 3-4, PCB Integration and Fabrication Data and Limitations", "paraphrase": "The authors report simulation and DRC, while stating fabrication and measurement were still pending."},
+      {"locator": "p. 4, Expert Oversight", "paraphrase": "Human design reviews identified as-built fidelity issues that the tools did not detect."}
+    ]
+  },
+  {
+    "id": "kicad-pcbnew-10",
+    "title": "KiCad 10 PCB Editor Reference Manual",
+    "url": "https://docs.kicad.org/10.0/en/pcbnew/pcbnew.html",
+    "local_path": "research/algorithms/snapshots/kicad-pcbnew-10.html",
+    "sha256": "db0bf22c0e7e38ce93581b3ba23c2dc5e8a1ac43fec01921fdc09a6e5a7adeea",
+    "retrieved_at": "2026-11-22T13:11:28+00:00",
+    "authority": "Official KiCad documentation",
+    "license_or_terms": "Documentation snapshot retained locally for research. Reuse must follow the documentation license.",
+    "claims": ["Documents native PCB editing, DRC, interactive push-and-shove and walk-around routing, differential-pair/length tuning, 3D viewer, manufacturing export, and DSN/SES exchange."],
+    "limitations": ["Documentation establishes product features for the stated KiCad version, not JLCEDA behavior or this repository's compatibility."],
+    "evidence": [
+      {"locator": "Interactive Router; Design Rules; 3D Viewer; Specctra DSN/SES sections", "paraphrase": "KiCad exposes native board rules and router workflows alongside import/export interfaces."}
+    ]
+  },
+  {
+    "id": "kicad-cli-10",
+    "title": "KiCad 10 Command-Line Interface Reference",
+    "url": "https://docs.kicad.org/10.0/en/cli/cli.html",
+    "local_path": "research/algorithms/snapshots/kicad-cli-10.html",
+    "sha256": "f61627dfb0c70b363d74013d74cec0dc4a1b117eba08bdbde7cd97cc71a90575",
+    "retrieved_at": "2026-11-22T13:11:28+00:00",
+    "authority": "Official KiCad documentation",
+    "license_or_terms": "Documentation snapshot retained locally for research. Reuse must follow the documentation license.",
+    "claims": ["Documents PCB DRC, schematic ERC/netlist, Gerber, drill, position, and STEP export commands."],
+    "limitations": ["No KiCad installation or board was tested in this research pass. CLI output is not a JLCEDA check."],
+    "evidence": [{"locator": "PCB DRC; Schematic export netlist; PCB export sections", "paraphrase": "The CLI offers explicit check and output commands for KiCad-native designs."}]
+  },
+  {
+    "id": "kicad-ipc-api-10",
+    "title": "KiCad API and Bindings Overview",
+    "url": "https://dev-docs.kicad.org/en/apis-and-binding/",
+    "local_path": "research/algorithms/snapshots/kicad-ipc-api-index.html",
+    "sha256": "b6c9417cdf6ed2b038d1c77b79352854db8c1ab9b2a28326417dbf7531c7a469",
+    "retrieved_at": "2026-11-22T13:11:28+00:00",
+    "authority": "Official KiCad developer documentation",
+    "license_or_terms": "Documentation snapshot retained locally for research. Reuse must follow the documentation license.",
+    "claims": ["The overview labels legacy PCB Python scripting and points new plugins to the KiCad IPC API for control of a running instance."],
+    "limitations": ["Overview page only. Specific IPC methods and version support were not tested here."],
+    "evidence": [{"locator": "APIs and Bindings Pages", "short_quote": "use the IPC API for new plugins"}]
+  },
+  {
+    "id": "kicad-pns-router-source",
+    "title": "KiRouter push-and-sometimes-shove source file",
+    "url": "https://raw.githubusercontent.com/KiCad/kicad-source-mirror/master/pcbnew/router/pns_router.cpp",
+    "local_path": "research/algorithms/snapshots/kicad-pns-router.cpp",
+    "sha256": "2708532ac2257212ccce897e8ee47ffae0f39209632ec3bd45faae742ba0a45c",
+    "retrieved_at": "2026-11-22T13:11:28+00:00",
+    "authority": "KiCad public source mirror, mutable master snapshot",
+    "license_or_terms": "File header declares GPL-3.0-or-later. No source code was copied into this project.",
+    "claims": ["Implementation includes distinct route placement, shove, drag, differential-pair, meander, and topology-related modules."],
+    "limitations": ["Mutable upstream branch and one source file only. It does not define the whole router or establish runtime performance."],
+    "evidence": [{"locator": "Includes and ROUTER implementation", "paraphrase": "The native router is a geometric editor subsystem, not merely an LLM-generated path writer."}]
+  },
+  {
+    "id": "freerouting-readme-2026",
+    "title": "Freerouting README and supported interchange workflow",
+    "url": "https://raw.githubusercontent.com/freerouting/freerouting/master/README.md",
+    "local_path": "research/algorithms/snapshots/freerouting-readme.md",
+    "sha256": "019910feea9eeb9af6e7cc06cb9bd5a2c4699f59d805ca453aff0464b616015c",
+    "retrieved_at": "2026-11-22T13:11:28+00:00",
+    "authority": "Freerouting public repository README",
+    "license_or_terms": "Repository declares GPL-3.0. Hosted API access and service terms are separate from the local engine license.",
+    "claims": ["Documents DSN input, SES output, CLI/GUI/API, local mode, and an MCP server integration."],
+    "limitations": ["README is mutable. The JLCEDA Pro DSN/SES round trip and router quality were not tested."],
+    "evidence": [
+      {"locator": "Introduction; CLI; MCP", "paraphrase": "Freerouting is an external candidate router behind a documented interchange format."},
+      {"locator": "Security Advisory", "paraphrase": "The README documents a November 2026 OpenJDK issue affecting exposed Base64 API deployments and describes patched images."}
+    ]
+  },
+  {
+    "id": "mcp-server-tools-spec",
+    "title": "Model Context Protocol specification: server tools",
+    "url": "https://modelcontextprotocol.io/specification/2025-11-25/server/tools",
+    "local_path": "research/algorithms/snapshots/mcp-server-tools-2025-11-25.html",
+    "sha256": "e46d6c89b37f02ee8978be7a20aa1179878f66bc605cf5bc31c52e637532c3e5",
+    "retrieved_at": "2026-11-22T13:11:28+00:00",
+    "authority": "Official Model Context Protocol specification",
+    "license_or_terms": "Public specification snapshot retained locally. No specification text is redistributed in project docs.",
+    "claims": ["Provides the protocol-level tool discovery, input schema, and structured result contract used to distinguish transport capability from domain correctness."],
+    "limitations": ["MCP standardizes tool transport and schemas. It does not provide PCB algorithms or certify tool results."],
+    "evidence": [{"locator": "Tools specification", "paraphrase": "Tool schema and invocation do not establish the engineering correctness of returned artifacts."}]
+  },
+  {
+    "id": "ai-cadet-2026",
+    "title": "CADET: Construction of PCB Routing Instances with Executable Demonstrations",
+    "url": "https://arxiv.org/abs/2611.16913v1",
+    "local_path": "research/algorithms/snapshots/cadet-2611.16913v1.pdf",
+    "text_path": "research/algorithms/snapshots/cadet-2611.16913v1.txt",
+    "sha256": "dd71cb9c09f82e62822270d9ad6b992cb12d78513da11a23b817d01c32332d1e",
+    "repository_url": "https://github.com/LGAI-Research/CADET",
+    "repository_readme_path": "research/algorithms/snapshots/cadet-readme.md",
+    "repository_readme_sha256": "024b64347919bfbdc7fd6efebd1d1260b1675ddbf61be1f0d7ce92617b540c2f",
+    "retrieved_at": "2026-11-22T13:36:11+00:00",
+    "authority": "Author preprint on arXiv, version 1, and author-maintained repository README",
+    "license_or_terms": "Repository README declares BSD-3-Clause. License file and dataset attribution were not independently checked.",
+    "claims": ["Constructs 100,000 synthetic two-layer routing instances with replayable KiCad engine action demonstrations, then trains by behavior cloning and PPO."],
+    "limitations": ["Evaluation is on KiCad PCBWorld and boards with at most 100 pads, with a two-layer demonstration distribution. Authors report lower routability and more vias than FreeRouting at comparable D3-B clean-pass."],
+    "evidence": [
+      {"locator": "pp. 6-8, Experimental Setup and Main Results", "paraphrase": "On 141 D3-B test boards, authors report 67.2% clean-pass for CADET@1 versus 38.0% for PPO trained on RouteDemos and 65.6% for FreeRouting@1."},
+      {"locator": "p. 9, Limitations", "paraphrase": "The work explicitly limits its evaluation to two-layer boards with at most 100 pads."}
+    ]
+  },
+  {
+    "id": "ai-pcbworld-2026",
+    "title": "PCBWorld: A Benchmark Environment for Engine-Grounded PCB Design Automation",
+    "url": "https://arxiv.org/abs/2607.05915v4",
+    "local_path": "research/algorithms/snapshots/pcbworld-2607.05915v4.pdf",
+    "text_path": "research/algorithms/snapshots/pcbworld-2607.05915v4.txt",
+    "sha256": "bbbc60f63e884412871414f31ff1a23da97c1e5019bfa2fd0cf45f29970b010b",
+    "repository_url": "https://github.com/LGAI-Research/PCBWorld",
+    "repository_readme_path": "research/algorithms/snapshots/pcbworld-readme.md",
+    "repository_readme_sha256": "b44f95389e733fc8297e58e6683f95b0080186cdc07b41cc0bcc99d485810b0f",
+    "retrieved_at": "2026-11-22T13:36:11+00:00",
+    "authority": "Author preprint on arXiv, version 4, and author-maintained repository README",
+    "license_or_terms": "README describes the environment as BSD-3-Clause and KiCad engine as GPLv3, with per-board source attribution. Individual board licenses remain separate.",
+    "claims": ["Wraps KiCad's native push-and-shove router and DRC in a headless, engine-grounded environment with synthetic generators and 679 curated open-source boards."],
+    "limitations": ["Paper benchmark and environment are tied to KiCad versions and curated source-board licenses. No JLCEDA interoperability or user-project compatibility was tested."],
+    "evidence": [
+      {"locator": "pp. 2-5, Environment and Board Datasets", "paraphrase": "Native board operations return state and DRC after each action, and benchmark scoring uses KiCad independently of the agent policy."},
+      {"locator": "README, Versions and Licensing", "paraphrase": "Current repository README identifies PCBWorld v1.2.2, KiCad 9.0.8, Python 3.12+, and separate environment/engine licenses."}
+    ]
+  },
+  {
+    "id": "ai-omnilayout-2026",
+    "title": "OmniLayout: A Schematic-Coupled Multimodal Benchmark for Constraint-Aware Geometric Reasoning in PCB Layout",
+    "url": "https://arxiv.org/abs/2607.03261v3",
+    "local_path": "research/algorithms/snapshots/omnilayout-2607.03261v3.pdf",
+    "text_path": "research/algorithms/snapshots/omnilayout-2607.03261v3.txt",
+    "sha256": "bed9a3e0893852e4dd34befb45c4b4384b7d7860c47444bcfd0c987fa51ac142",
+    "retrieved_at": "2026-11-22T13:36:11+00:00",
+    "authority": "Author preprint on arXiv, version 3",
+    "license_or_terms": "Preprint rights remain with authors or rights holders. Full copy retained in ignored local research snapshots only.",
+    "claims": ["Describes 1,681 schematic-coupled designs, 77,240 component placements, and geometric, routability, electrical-relation and tool-use evaluation tasks."],
+    "limitations": ["Preprint results use the authors' EAGLE XML parsing, rendering, FreeRouting and checker pipeline. Dataset release and per-design licenses were not independently audited."],
+    "evidence": [
+      {"locator": "pp. 1-4, Benchmark Construction", "paraphrase": "The benchmark includes expert placement references, schematic-derived relations, board images and two-to-eight-layer source layouts."},
+      {"locator": "pp. 7-9, Main Results and Limitations", "paraphrase": "The authors report substantial LMM overlap, routability and relation-preservation failures and discuss the bounded coverage of their placement evaluator."}
+    ]
+  },
+  {
+    "id": "algorithm-whole-route-2026",
+    "title": "Whole-Route Planning of a Memory Bus Between Two BGAs: An Exact Model of Crossings and Layer Changes, Negotiated to DRC-Clean Copper",
+    "url": "https://arxiv.org/abs/2610.35601v1",
+    "local_path": "research/algorithms/snapshots/whole-route-2610.35601v1.pdf",
+    "text_path": "research/algorithms/snapshots/whole-route-2610.35601v1.txt",
+    "sha256": "9de36dfc5dd719961ae2bbd83b9c6aa89a590c8306064aa821745a3c387548fa",
+    "retrieved_at": "2026-11-22T13:36:11+00:00",
+    "authority": "Author preprint on arXiv, version 1",
+    "license_or_terms": "Preprint rights remain with authors or rights holders. Paper describes code as open source; repository and license were not independently retrieved.",
+    "claims": ["Combines exact constraint programming for lane crossing order and layer changes with LP geometry, rule audits and negotiated feedback to route BGA-to-BGA memory buses."],
+    "limitations": ["Evaluates two public DDR3 designs plus generated buses. The authors state the method does not perform length matching and that its endpoint search is locally estimated."],
+    "evidence": [
+      {"locator": "pp. 1, 7-9, Abstract, Results and Limitations", "paraphrase": "Authors report DRC-clean H3 and Zynq bus subsets and enumerate via/copper/open/DRC results against a production router, FreeRouting and human routes."},
+      {"locator": "p. 9, Limitations and Future Work", "paraphrase": "The paper says length matching is future work, multi-layer results are synthetic, and two boards are few for evaluation."}
+    ]
+  },
+  {
+    "id": "ai-pcbschemagen-2026",
+    "title": "PCBSchemaGen: Reward-Guided LLM Code Synthesis for Printed Circuit Boards Schematic Design with Structured Verification",
+    "url": "https://arxiv.org/abs/2602.00510v2",
+    "local_path": "research/algorithms/snapshots/pcbschemagen-2602.00510v2.pdf",
+    "text_path": "research/algorithms/snapshots/pcbschemagen-2602.00510v2.txt",
+    "sha256": "75481a387c4e2731b3b9e254321a57dbaf993f1eed3ebe915be98ea5f6eee345",
+    "repository_url": "https://github.com/HZou9/PCBSchemaGen_v2",
+    "repository_readme_path": "research/algorithms/snapshots/pcbschemagen-readme.md",
+    "repository_readme_sha256": "83ce7d4e5b79889c5c71432ca206f990e363c7bdd47d863a958f780bb88d2f26",
+    "retrieved_at": "2026-11-22T13:36:11+00:00",
+    "authority": "Author preprint on arXiv, version 2, and author-maintained public repository README",
+    "license_or_terms": "Repository README identifies benchmarks and verifier but this pass did not verify a license for every bundled symbol/data asset.",
+    "claims": ["Combines datasheet-induced schema, pin-level deterministic verification and inference-time repair for schematic generation."],
+    "limitations": ["Evaluates structural schematic correctness on 227 tasks. It does not measure circuit SPICE behavior, PCB placement/routing, EMI or thermal performance."],
+    "evidence": [
+      {"locator": "pp. 1, 7-8, Abstract and Main Results", "paraphrase": "The paper reports 81.3% Pass@1 on PCBBench for Gemma-4-31B across the stated two benchmark suites."},
+      {"locator": "p. 50, Limitations", "paraphrase": "The authors identify functional simulation and high-speed/RF predicates as follow-on checker scope."}
+    ]
+  },
+  {
+    "id": "tool-kicad-pycbnew-2026",
+    "title": "kicad-pycbnew: A Python Framework for Automated, High-Precision PCB Design in Particle Detector Instrumentation",
+    "url": "https://arxiv.org/abs/2609.27522v2",
+    "local_path": "research/algorithms/snapshots/kicad-pycbnew-2609.27522v2.pdf",
+    "text_path": "research/algorithms/snapshots/kicad-pycbnew-2609.27522v2.txt",
+    "sha256": "f56f43b94b92630574a38cced494be4411685aa8ab33c7b41a5e63b70e2bbfac",
+    "retrieved_at": "2026-11-22T13:36:11+00:00",
+    "authority": "Author preprint on arXiv, version 2",
+    "license_or_terms": "Paper reports MIT licensing and public GitLab source. Repository status was not independently verified.",
+    "claims": ["Describes structured Python APIs for generating KiCad board files, copper bundles, vias and high-precision parameterized detector layouts."],
+    "limitations": ["Focuses on detector/readout layouts and code-driven board generation. The paper's standalone-runtime description and KiCad 9+ availability requirements need practical environment testing."],
+    "evidence": [{"locator": "pp. 1, 5-7, Abstract, Availability, and Examples", "paraphrase": "Authors report validated full-scale detector board generation, tests and KiCad-native file outputs."}]
+  },
+  {
+    "id": "placement-component-centric-2026",
+    "title": "Component Centric Placement Using Deep Reinforcement Learning",
+    "url": "https://arxiv.org/abs/2602.23540v1",
+    "local_path": "research/algorithms/snapshots/component-centric-placement-2602.23540v1.pdf",
+    "text_path": "research/algorithms/snapshots/component-centric-placement-2602.23540v1.txt",
+    "sha256": "f32523446808a6e735c8c7811c0cde96293e3100d6fb88fac5f8c6dbe96f8ff2",
+    "retrieved_at": "2026-11-22T13:36:11+00:00",
+    "authority": "Author preprint on arXiv, version 1",
+    "license_or_terms": "Preprint rights remain with authors or rights holders. Full copy retained in ignored local research snapshots only.",
+    "claims": ["The paper compares simulated annealing, DQN, and actor-critic on an in-house nine-board component-centric placement set."],
+    "limitations": ["The method centers a main device and places nearby passives in discretized candidate positions, so its task assumptions do not cover general multi-block MCU boards."],
+    "evidence": [{"locator": "pp. 1-4, Abstract, Method and Dataset", "paraphrase": "Net proximity to a main component's power pins is used as a placement reward prior."}]
+  },
+  {
+    "id": "routing-length-match-2024",
+    "title": "Obstacle-Aware Length-Matching Routing for Any-Direction Traces in Printed Circuit Board",
+    "url": "https://arxiv.org/abs/2407.19195v1",
+    "local_path": "research/algorithms/snapshots/obstacle-aware-length-match-2407.19195v1.pdf",
+    "text_path": "research/algorithms/snapshots/obstacle-aware-length-match-2407.19195v1.txt",
+    "sha256": "28b8197ac4998ee4da43db56d6edc2ec3a17907a2250cf4c898aef090cae9e20",
+    "retrieved_at": "2026-11-22T13:36:11+00:00",
+    "authority": "Author preprint on arXiv, version 1",
+    "license_or_terms": "Preprint rights remain with authors or rights holders. Full copy retained in ignored local research snapshots only.",
+    "claims": ["Presents non-overlapping meander-region assignment and dynamic-programming extensions for any-direction traces, with multi-scale dynamic time warping for mixed single-ended/differential groups."],
+    "limitations": ["Specialized length-matching work. It requires target lengths and rules and does not solve global board layout or net completion."],
+    "evidence": [{"locator": "pp. 1, 5-9, Abstract, Algorithms and Experiments", "paraphrase": "The method evaluates obstacle-aware trace-length error and differential-pair group matching."}]
+  },
+  {
+    "id": "kicad-schematic-symbol-mirror-2026",
+    "title": "KiCad Schematic Symbol Mirror Transform Reference",
+    "url": "https://docs.kicad.org/doxygen/classSCH__SYMBOL.html",
+    "local_path": "research/algorithms/snapshots/kicad-schematic-symbol-mirror-2026-11-27.json",
+    "sha256": "51ee97fac5f836ec89b22ca0abd3d6b0550b68a234c5805402f10ce334a483a1",
+    "retrieved_at": "2026-11-27T12:14:25+00:00",
+    "authority": "Official KiCad Doxygen API reference",
+    "license_or_terms": "Compact paraphrase snapshot only. The original pages remain governed by KiCad documentation and source licensing terms.",
+    "claims": [
+      "The schematic symbol API exposes distinct horizontal and vertical mirror operations and a separate instance transform."
+    ],
+    "limitations": [
+      "This record does not reproduce KiCad implementation code. Transform behavior is independently cross-checked against the selected source schematic and PCB pad-net declarations."
+    ],
+    "evidence": [
+      {
+        "locator": "SCH_SYMBOL::MirrorHorizontally(int aCenter), SCH_SYMBOL::MirrorVertically(int aCenter), and SCH_SYMBOL::GetTransform() const",
+        "paraphrase": "The API documents horizontal and vertical mirroring as separate operations and exposes the schematic instance transform."
+      }
+    ]
+  }
+]

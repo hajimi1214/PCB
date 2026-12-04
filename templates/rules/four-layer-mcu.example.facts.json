@@ -1,0 +1,28 @@
+{
+  "board": [
+    {
+      "id": "illustrative-board",
+      "enabled_copper_layer_count": 4,
+      "routing": {
+        "via_count": 18
+      }
+    }
+  ],
+  "trace": [
+    {
+      "id": "illustrative-track",
+      "width": {
+        "value": 4,
+        "unit": "mil"
+      },
+      "manufacturing": {
+        "stackup_confirmed": true,
+        "layer_count": 4,
+        "copper_weight_oz": {
+          "value": 1,
+          "unit": "oz"
+        }
+      }
+    }
+  ]
+}

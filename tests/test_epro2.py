@@ -67,6 +67,33 @@ class Epro2ParserTests(unittest.TestCase):
         self.assertEqual(pcb["tombstones"][0]["id"], "gone")
         self.assertEqual(pcb["tombstones"][0]["ticket"], 9)
 
+    def test_native_bare_empty_payload_is_preserved_as_a_tombstone(self):
+        rows = [
+            _head("PCB", "pcb-1"),
+            _row("META", "META", 1, {"title": "board"}),
+            _row("LINE", "line-1", 2, {"start": [0, 0], "end": [10, 0]}),
+            '{"type":"LINE","ticket":3,"id":"line-1","firstTicket":2}|||',
+        ]
+
+        model = read_project(_make_archive(self.root, rows))
+
+        pcb = model["documents"][0]
+        self.assertEqual(pcb["records_by_type"].get("LINE", []), [])
+        self.assertEqual(len(pcb["tombstones"]), 1)
+        self.assertEqual(pcb["tombstones"][0]["id"], "line-1")
+        self.assertEqual(pcb["tombstones"][0]["payload_encoding"], "native_bare_empty")
+        self.assertTrue(any("1 native bare-empty payloads" in warning for warning in model["warnings"]))
+
+    def test_nonempty_malformed_payload_is_still_rejected(self):
+        rows = [
+            _head("PCB", "pcb-1"),
+            _row("META", "META", 1, {"title": "board"}),
+            '{"type":"LINE","ticket":2,"id":"line-1"}||{broken|',
+        ]
+
+        with self.assertRaisesRegex(Epro2Error, "invalid JSON"):
+            read_project(_make_archive(self.root, rows))
+
     def test_delete_doc_is_explicitly_unsupported(self):
         model = read_project(_make_archive(self.root, [
             _head("PCB", "pcb-1"),
@@ -103,6 +130,42 @@ class Epro2ParserTests(unittest.TestCase):
         self.assertEqual([x["footprint_pad_id"] for x in pcb["pad_nets"]], ["pad-a", "pad-b"])
         self.assertEqual(pcb["all_components"][0]["footprint_source"], "device_default")
         self.assertEqual(pcb["all_components"][0]["footprint_uuid"], "fp-1")
+
+    def test_pad_net_history_is_reconciled_against_exact_active_footprint_pad_ids(self):
+        rows = [
+            _head("FOOTPRINT", "fp-1"),
+            _row("META", "META", 1, {"title": "current-footprint"}),
+            _row("PAD", "pad-current", 2, {"num": "7"}),
+            _head("DEVICE", "dev-1"),
+            _row("META", "META", 1, {"title": "part", "attributes": {"Footprint": "fp-1"}}),
+            _head("PCB", "pcb-1"),
+            _row("META", "META", 1, {"title": "board", "board": "board-1"}),
+            _row("COMPONENT", "cmp-1", 1, {"x": 1, "y": 2, "layerId": 1,
+                                                "attrs": {"DeviceName": json.dumps({"uuid": "dev-1", "name": "part"})}}),
+            _row("ATTR", "cmp-1-designator", 2, {"parentId": "cmp-1", "key": "Designator", "value": "U1"}),
+            _row("PAD_NET", '["PAD_NET","cmp-1","","pad-current"]', 3, {"padNet": "GND"}),
+            _row("PAD_NET", '["PAD_NET","cmp-1","","pad-removed"]', 4, {"padNet": ""}),
+            _row("PAD_NET", '["PAD_NET","deleted-cmp","","pad-deleted"]', 5, {"padNet": ""}),
+            _row("PAD_NET", '["PAD_NET","cmp-1","","pad-extra"]', 6, {"padNet": "VCC"}),
+            _row("PAD_NET", '["PAD_NET","deleted-cmp","","pad-live"]', 7, {"padNet": "+3V3"}),
+        ]
+
+        pcb = read_project(_make_archive(self.root, rows))["pcb"][0]
+
+        self.assertEqual(len(pcb["pad_nets"]), 3)
+        current_pad = next(row for row in pcb["pad_nets"] if row["footprint_pad_id"] == "pad-current")
+        self.assertEqual(current_pad["pad_number"], "7")
+        self.assertEqual(current_pad["pad_number_source"], "exact_footprint_pad_id")
+        self.assertEqual(len(pcb["stale_pad_nets"]), 2)
+        self.assertEqual(
+            {row["stale_reason"] for row in pcb["stale_pad_nets"]},
+            {"component_not_in_active_pcb_inventory", "pad_not_in_active_component_footprint"},
+        )
+        self.assertEqual(pcb["pad_net_reconciliation"]["raw_record_count"], 5)
+        self.assertEqual(pcb["pad_net_reconciliation"]["active_footprint_pad_match_count"], 1)
+        self.assertEqual(pcb["pad_net_reconciliation"]["unmatched_nonempty_net_record_count"], 2)
+        self.assertEqual(len(pcb["records_by_type"]["PAD_NET"]), 5)
+        self.assertEqual(len(pcb["record_refs"]), 8)
 
     def test_local_footprint_override_and_complete_geometry(self):
         rows = [
