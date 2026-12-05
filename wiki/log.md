@@ -471,3 +471,7 @@ The source provenance verifier now reports an additive rule-coverage matrix. It 
 ## [2026-12-04] ingest | USB-IF Micro-B 护套截面及 RP2040 指南许可
 
 核读 USB-IF Rev 1.01 第 18 页图 4-5，登记直插 Micro-B 包胶横截面上限及适用条件。按该规范的内部复制条款，原件留在忽略目录。RP2040 设计指南第 2 页的 CC BY-ND 4.0 与产品用途条款已同步到来源清单和来源页。
+
+## [2026-12-05] ingest | KiCad 9 board-rule phase disposition
+
+保存官方 KiCad 9.0 PCB Editor Reference Manual 快照和哈希，核实 minimum track width、resolved spokes、arc approximation error 与 stackup-aware length tuning 的阶段语义。为 RP2040 挑战的19个源规则添加逐字段处置，区分当前放置谓词、路由/铺铜/DFM 后续检查、零值/配置项及2项未解 schema 语义。保持 source coverage `partial`、`source_hard_rules_verified=false` 与 target applicability `unknown`。该阶段审计不签核实际四层订单、机壳、内层安装孔铜策略、热或PI门槛。

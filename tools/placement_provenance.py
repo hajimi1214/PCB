@@ -49,6 +49,7 @@ CONNECTIVITY_RECEIPT_SHA256 = "280ae693e204529d0f97cf48dce74e53a875403628e9b7541
 
 PROJECT_BASENAME = "RPI-RP2040-MINIMAL_R3-S1"
 ZIP_ROOT = "RPI-RP2040-MINIMAL_R3-S1_public"
+KICAD_RULES_REFERENCE_ID = "rules-kicad9-board-setup-constraints"
 KICAD_RULES_REFERENCE = "https://docs.kicad.org/9.0/en/pcbnew/pcbnew.html#board-setup-constraints"
 _BOARD_RULE_PHASE_DISPOSITIONS: dict[str, tuple[str, str, str, str, str]] = {
     "max_error": (
@@ -918,6 +919,7 @@ def _annotate_source_rule_phase(row: dict[str, Any], name: str) -> None:
         "rationale": disposition[3],
         "semantic_status": disposition[4],
         "semantics_reference": {
+            "source_id": KICAD_RULES_REFERENCE_ID,
             "url": KICAD_RULES_REFERENCE,
             "locator": "KiCad 9 Reference Manual, Board Setup constraints",
         },

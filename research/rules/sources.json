@@ -733,4 +733,53 @@
       "No new numerical PI or thermal hard constraint is derived from these current figures."
     ]
   }
+,
+  {
+    "id": "rules-kicad9-board-setup-constraints",
+    "url": "https://docs.kicad.org/9.0/en/pcbnew/pcbnew.html#board-setup-constraints",
+    "final_url": "https://docs.kicad.org/9.0/en/pcbnew/pcbnew.html",
+    "bytes": 915371,
+    "content_type": "text/html",
+    "sha256": "6d3ec115a8d4a11b0488077ed95f22e0aa7c7ac8a09817870664b36a46aacec2",
+    "local_path": "research/rules/snapshots/kicad-9-board-setup-constraints-2026-12-05.html",
+    "text_path": "research/rules/snapshots/kicad-9-board-setup-constraints-2026-12-05.txt",
+    "retrieved_at": "2026-12-05T07:58:30Z",
+    "title": "KiCad 9.0 PCB Editor Reference Manual — Board Setup constraints",
+    "authority": "KiCad Documentation Contributors, official KiCad 9.0 Reference Manual",
+    "license_or_terms": "The manual copyright statement permits redistribution and modification under GPL-3.0-or-later or Creative Commons Attribution 3.0-or-later. The local snapshot is retained for source verification.",
+    "claims": [
+      "The manual distinguishes board-level minimum track width constraints from netclass track-width defaults, which do not themselves create minimum-width DRC violations.",
+      "The minimum resolved-spokes constraint checks the number of connections to a pad after copper-zone filling.",
+      "Arc/circle approximation error controls geometric approximation tolerance, not a manufactured feature size.",
+      "Including stackup height in track-length calculations affects via-length contribution in the length tuner and depends on correctly configured stackup height.",
+      "The manual does not establish the precise schema meaning of every source .kicad_pro rule key used by this challenge, including min_groove_width and solder_mask_to_copper_clearance."
+    ],
+    "evidence": [
+      {
+        "locator": "Board Setup constraints, minimum clearance and minimum track width",
+        "quote": "The track width can never be lower than the minimum track width configured in the Constraints section of the Board Setup dialog.",
+        "claim": "Minimum track width is a board-level route constraint; netclass defaults are not equivalent to that minimum."
+      },
+      {
+        "locator": "Board Setup constraints, min_resolved_spokes row",
+        "quote": "Checks the total number of connections (spokes) to a pad. An error will be raised for each pad that has fewer than the specified number of spokes.",
+        "claim": "Spoke count is checked after copper fill and cannot be established from component poses alone."
+      },
+      {
+        "locator": "Board Setup constraints, Arc/circle approximated by segments",
+        "quote": "This setting controls the maximum error allowed by this approximation.",
+        "claim": "max_error is geometric approximation tolerance, not a PCB manufacturing clearance."
+      },
+      {
+        "locator": "Board Setup constraints, Include stackup height in track length calculations",
+        "quote": "This calculation relies on the board stackup height being correctly configured.",
+        "claim": "Length tuning with via height depends on an approved, correctly configured stackup."
+      }
+    ],
+    "limitations": [
+      "The source challenge .kicad_pro is authenticated separately. This manual snapshot supplies rule semantics, not proof of JLCEDA equivalence or target-board applicability.",
+      "min_groove_width and solder_mask_to_copper_clearance remain semantically unresolved for the registered source schema.",
+      "This documentation does not verify routing geometry, copper fills, DRC, DFM, manufacturing acceptance or the actual target stackup."
+    ]
+  }
 ]

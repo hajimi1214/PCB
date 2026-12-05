@@ -92,6 +92,7 @@ class PlacementProvenanceTests(unittest.TestCase):
             and row["deferred_gate"]
             and row["rationale"]
             and row["semantic_status"] in {"reviewed", "unresolved"}
+            and row["semantics_reference"]["source_id"] == "rules-kicad9-board-setup-constraints"
             for row in coverage["board_rules"]
         ))
         unresolved_names = {

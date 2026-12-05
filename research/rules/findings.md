@@ -152,6 +152,14 @@ p.6 的外层和内嵌信号比较涵盖屏蔽/辐射、测量调试和去耦的
 
 该结果可作为算法挑战的、来源明确的条件性 7628 栈层几何假设，避免把 1 mm 双层 RP2040 指南示例直接移植到四层模型。它不是当前订单叠层、板厂阻抗签核、实测阻抗或目标板 SI 结果。官方指南指出 4–8 层计算采用 Nan Ya Plastics NP-155F，并要求下单时选择正确材料才能让计算参数准确；指南还说明计算值仅供参考并可能调整。所选标准模型标称成品厚度为 1.59 mm ±10%，与计算输入 1.6 mm 的名义值略有差异。应用该结果还要求目标 L2 真正提供连续的地参考，以及具体走线几何符合其模型。[R13；R14]
 
+## KiCad 9 source rule phase disposition — 2026-12-05
+
+新增 KiCad 9.0 PCB Editor Reference Manual 快照 [rules-kicad9-board-setup-constraints](sources.json)，本地原文仅保存在忽略目录。该手册补充了 Board Setup clearance、minimum track width、resolved spokes、arc approximation error 和 stackup-aware length tuning 的语义。挑战 `.kicad_pro` 的19个规则值仍由注册源文件 SHA 单独认证。
+
+逐字段处置将4项保留为当前放置硬谓词，分别是 `min_copper_edge_clearance`、`min_hole_clearance`、`min_hole_to_hole` 和 `min_through_hole_diameter`。其中板边和孔铜谓词只覆盖现有 Pad/孔/板框模型，后续生成的走线、过孔和铜区仍需原生 DRC。9项仅在路由、铺铜或制造数据出现后检查，分别是 `min_microvia_diameter`、`min_microvia_drill`、`min_track_width`、`min_via_annular_width`、`min_via_diameter`、`min_resolved_spokes`、`min_text_height`、`min_text_thickness` 和 `solder_mask_to_copper_clearance`。6项属于零值、中性值或工具设置，分别是 `min_clearance`、`min_connection`、`min_silk_clearance`、`min_groove_width`、`max_error` 和 `use_height_for_length_calcs`。
+
+全局 `min_clearance=0` 不能解释成全板免间距；两个来源 net class 的 0.15 mm clearance floor 继续进入 Pad-Pad 放置谓词，routing copper pair 仍由 DRC 检查。`max_error` 是弧线近似精度而非制造间距。`use_height_for_length_calcs` 要等实际 stackup 高度确认后才能用于 via length tuning。`min_groove_width` 与 `solder_mask_to_copper_clearance` 在该手册章节下仍未确认精确 schema 语义，因此记录为 unresolved。阶段处置不会把 source rule coverage 从 partial 改成 signed-off，也不会将四层订单、连接器/机壳、内层孔铜、热或 PI 条件标为已知。
+
 ## 追加：R11 / rules-adi-mt100 原型与布局迁移
 
 [ADI MT-100](https://www.analog.com/media/en/training-seminars/tutorials/MT-100.pdf) Rev0 January 2009，15页完整PDF。pp.10–14说明最终封装、寄生参数、评估板各层和多层高频原型的对应；飞线原型不能直接证明最终四层性能。AD8001例子的电容、50欧走线及局部挖空只在该电路条件下成立。p.6铣制原型几何不是嘉立创制造能力。转为规则时保留适用条件，见[有限写入与案例迁移](../../wiki/concepts/bounded-drawing.md)。下载首次返回206的1MiB片段，已按Content-Range补齐1086799字节并核实15页；仅完整文件登记为有效来源。

@@ -228,6 +228,12 @@
 
 完整PDF 1086799字节、15页；SHA-256 `b2081d6d31029cd79fb2f8415f9d7bd8730f723cc32ff81429fe546a78ef4983`。首个截断版本不计有效来源，完整快照仅本地保留，版权归ADI。
 
+### rules-kicad9-board-setup-constraints
+
+[KiCad 9.0 PCB Editor Reference Manual — Board Setup constraints](https://docs.kicad.org/9.0/en/pcbnew/pcbnew.html#board-setup-constraints)。本地 HTML 快照 SHA-256 `6d3ec115a8d4a11b0488077ed95f22e0aa7c7ac8a09817870664b36a46aacec2`，读取时间 `2026-12-05T07:58:30Z`。手册版权允许 GPL-3.0-or-later 或 CC BY 3.0-or-later，完整快照与提取证据仅保留在忽略目录。
+
+手册说明全局最小走线宽度是路由几何下限，net class track width 是交互布线默认值，不等于 DRC 最小宽度。`min_resolved_spokes` 在铺铜后检查 Pad 的连接支路数，arc/circle approximation error 是几何近似精度，stackup-height length tuning 依赖正确叠层配置。手册没有关闭本挑战 `.kicad_pro` 中 `min_groove_width` 和 `solder_mask_to_copper_clearance` 的精确 schema 语义，也不证明 JLCEDA 行为或本地目标四层板的规则适用性。阶段分类与源码哈希仍分别记录，详见 G1 规则处置审计和[来源清单](../../research/rules/sources.json)。
+
 ### rules-rp2040-datasheet-release13-2026-12-02
 
 [RP2040 Datasheet Release 13](https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf)，Build date 19 November 2026。PDF pp.599–600 Table 658 reports seconds-averaged chip rail current in four named software conditions. BOOTSEL active is DVDD 9.4/14.7 mA typical/max average, IOVDD 1.2/4.3 mA and USB_VDD 1.4/2.0 mA. The note distinguishes a typical device at room/nominal conditions from a worst-case device across temperature and voltage.
