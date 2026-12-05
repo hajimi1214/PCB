@@ -1262,5 +1262,107 @@
       {"locator": "Revision 1.01 (4 April 2007), p.9 §3.5 and p.12 §4.5.2", "claim": "Scope and normative applicability of plug overmold dimensions"},
       {"locator": "p.18, Figure 4-5, side view, plan view, units block and note 3", "claim": "Dimensional maxima and their status"}
     ]
+  },
+  {
+    "id": "case-sparkfun-micromod-rp2040-eagle-design-files",
+    "title": "SparkFun MicroMod RP2040 Processor Board EAGLE source archive",
+    "url": "https://cdn.sparkfun.com/assets/9/5/c/8/3/MicroMod-RP2040-ProcessorBoard.zip",
+    "local_path": "research/cases/snapshots/micromod-rp2040-2026-12-04/processor-design-files.zip",
+    "sha256": "4b5b6e4a0f32a7a845e3f742b9fae7a2e8b057a9ee088de408bb474262e854f6",
+    "retrieved_at": "2026-12-04T11:49:10Z",
+    "authority": "SparkFun official product documentation archive linked from product 17720; EAGLE 9.4.2 source files.",
+    "license_or_terms": "The source board frame explicitly states Creative Commons Attribution-ShareAlike 4.0 and links the license. The ZIP has no standalone LICENSE member. The embedded license does not transfer rights to third-party marks or other separately licensed artwork.",
+    "claims": [
+      "The archive includes the native EAGLE schematic and PCB source for a SparkFun MicroMod RP2040 processor module.",
+      "The PCB design-rule layerSetup is (1+2*15+16), and the board frame describes a 0.8 mm, four-layer design.",
+      "The EAGLE schematic and board expose 58 net groups, 199 physical-pad mappings and a source-declared device Pin-to-Pad table.",
+      "The project EAGLE declaration comparer reports zero connected pad-to-net mismatches, zero net-partition mismatches and zero unresolved Device mappings. Its overall status is fail because seven unconnected connector pins lack explicit NC declarations and six physical board Pads are outside the schematic-derived mapping inventory."
+    ],
+    "limitations": [
+      "The project EAGLE adapter reports incomplete package/courtyard geometry, so the archive alone does not provide a fully verified placement-collision model.",
+      "The comparer result is incomplete and must not be reported as a complete netlist pass.",
+      "The archive has no verified chassis model, host-carrier mating assembly, ordered fabrication stackup, controlled-impedance confirmation, thermal target or power-integrity target.",
+      "Source declarations do not establish DRC, manufacturing quality, electrical performance or functional bring-up."
+    ],
+    "evidence_snippets": [
+      "EAGLE version 9.4.2",
+      "layerSetup=(1+2*15+16)",
+      "0.8mm PCB 45 degree chamfered edge Four layer design",
+      "Released under the Creative Commons Attribution Share-Alike 4.0 License"
+    ],
+    "origin_path": "MicroMod-RP2040-ProcessorBoard.brd and MicroMod-RP2040-ProcessorBoard.sch"
+  },
+  {
+    "id": "case-sparkfun-micromod-rp2040-board-dimensions",
+    "title": "SparkFun MicroMod RP2040 Processor Board dimension drawing",
+    "url": "https://cdn.sparkfun.com/assets/learn_tutorials/1/4/9/5/SparkFun_MicroMod-RP2040-Processor_Board_Dimensions.png",
+    "local_path": "research/cases/snapshots/micromod-rp2040-2026-12-04/processor-board-dimensions.png",
+    "sha256": "842c11f476f85a5fc91c82bae5b8e5f66033e907b0ebb67a83540b41be849374",
+    "retrieved_at": "2026-12-04T11:49:11Z",
+    "authority": "SparkFun official documentation drawing for product 17720; image includes a CC BY-SA 4.0 license notice.",
+    "license_or_terms": "CC BY-SA 4.0 is printed in the drawing title block and is also stated in the source board frame.",
+    "claims": [
+      "The dimension drawing labels a 22.00 mm by 22.00 mm board envelope and shows the keyed MicroMod M.2 card-edge cutout.",
+      "The board drawing includes mechanical dimensions for the edge-key feature rather than only a rendered board image."
+    ],
+    "limitations": [
+      "The drawing does not provide a carrier-board/chassis coordinate datum, installed-card tolerance, enclosure clearance or connector insertion envelope.",
+      "The drawing documents nominal dimensions and does not establish manufacturing variation or a physical fit test."
+    ],
+    "evidence_snippets": [
+      "22.00 mm horizontal envelope",
+      "22.00 mm vertical envelope",
+      "Units in mm",
+      "CC BY-SA 4.0 title-block notice"
+    ],
+    "origin_path": "SparkFun_MicroMod-RP2040-Processor_Board_Dimensions.png"
+  },
+  {
+    "id": "case-sparkfun-micromod-rp2040-hookup-guide",
+    "title": "SparkFun MicroMod RP2040 Processor Board hookup guide",
+    "url": "https://learn.sparkfun.com/tutorials/1495",
+    "local_path": "research/cases/snapshots/micromod-rp2040-2026-12-04/hookup-guide.html",
+    "sha256": "a5a1f3d7289e63f915eeb1b1e66f8026e988a8fb7856d2f57071904a05228ef8",
+    "retrieved_at": "2026-12-04T11:49:21Z",
+    "authority": "SparkFun official MicroMod RP2040 Processor Board hookup guide linked from product 17720.",
+    "license_or_terms": "The page footer identifies SparkFun tutorials as CC BY-SA 4.0.",
+    "claims": [
+      "The guide identifies the M.2 MicroMod connector as the interface used to install the processor board on a carrier board.",
+      "The guide publishes a MicroMod pinout and board-dimension illustration alongside the product documentation.",
+      "The guide warns that this processor board is not compatible with the MicroMod Machine Learning Carrier Board."
+    ],
+    "limitations": [
+      "The guide is not a complete mechanical mating drawing for a selected carrier or enclosure.",
+      "Its pinout description does not sign off the seven unconnected schematic pins detected by the source declaration comparison.",
+      "The guide does not confirm a current manufacturing stackup, impedance test, thermal acceptance limit or power-integrity limit."
+    ],
+    "evidence_snippets": [
+      "M.2 MicroMod Connector",
+      "install your processor board on your choice of carrier board",
+      "RP2040 is not compatible specifically with the MicroMod Machine Learning Carrier Board",
+      "tutorials are CC BY-SA 4.0"
+    ],
+    "origin_path": "SparkFun MicroMod RP2040 Processor Board Hookup Guide"
+  },
+  {
+    "id": "case-sparkfun-micromod-rp2040-product-status",
+    "title": "SparkFun product page retirement status evidence for product 17720",
+    "url": "https://www.sparkfun.com/products/17720",
+    "local_path": "research/cases/snapshots/micromod-rp2040-2026-12-04/product-page-retirement-note.txt",
+    "sha256": "87c03d35b90ed76c498acd62766a9530806103d3fafecfbe14f430ec96e70d7d",
+    "archive_sha256": "66ddd31981a3b115bf5271ac0b1f76e4b917b7bc07fb847f7dba163edfff6abc",
+    "retrieved_at": "2026-12-04T11:49:03Z",
+    "authority": "SparkFun official product page response for product 17720; original response hash retained in the compact evidence note.",
+    "license_or_terms": "Reuse terms for product-page body text were not established. Only one short factual availability statement and the original response hash are retained; the original page body and media are not stored.",
+    "claims": [
+      "The page stated that the product had been retired from the SparkFun catalog and was no longer for sale at retrieval time."
+    ],
+    "limitations": [
+      "This records catalog status at the retrieval timestamp only. It does not establish whether a compatible carrier or substitute part is available elsewhere."
+    ],
+    "evidence_snippets": [
+      "This product has been retired from our catalog and is no longer for sale."
+    ],
+    "origin_path": "Compact text excerpt and SHA-256 of the retrieved product page response"
   }
 ]

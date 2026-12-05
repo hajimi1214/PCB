@@ -622,7 +622,7 @@ class DrawingTests(unittest.TestCase):
             target_components.append({"id":row["id"],"designator":row["designator"],
                 "device":{"uuid":row["device_uuid"],"libraryUuid":"device-library"},
                 "footprint":{"uuid":row["footprint_uuid"],"libraryUuid":"footprint-library"},
-                "x":100,"y":100,"rotation":0,"layer":1,"locked":False,
+                "x":row["x"],"y":row["y"],"rotation":row["rotation"],"layer":row["layer"],"locked":False,
                 "pads":[{"id":pad["id"],"number":pad["number"],"net":pad["net"],
                     "x":pad["x"],"y":pad["y"],"layer":pad["layer"],
                     "pad_shape":pad["pad_shape"],"hole":pad["hole"],

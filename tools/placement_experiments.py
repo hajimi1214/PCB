@@ -247,11 +247,36 @@ def build_experiment_record(
     reference_record = None
     if reference_evaluation_path is not None:
         reference_bytes, reference_data = _read_json(reference_evaluation_path, "reference evaluation")
+        if reference_data.get("status") != "reference_routes_compared":
+            raise ValueError("Reference evaluation status is not reference_routes_compared.")
         reference_sources = _mapping(reference_data.get("sources"), "reference evaluation.sources")
         if reference_sources.get("normalized_problem_sha256") != input_sha256:
             raise ValueError("Reference evaluation is bound to a different normalized input.")
         if reference_sources.get("candidate_result_sha256") != candidate_sha256:
             raise ValueError("Reference evaluation is bound to a different candidate result.")
+        functional_analysis = _mapping(
+            input_data.get("functional_analysis"), "input.functional_analysis"
+        )
+        registered_source_schematic_sha256 = _require_hash(
+            functional_analysis.get("source_schematic_sha256"),
+            "input.functional_analysis.source_schematic_sha256",
+        )
+        registered_source_board_sha256 = _require_hash(
+            source.get("board_id"), "input.source.board_id"
+        )
+        for field, registered_sha256 in (
+            ("reference_schematic_sha256", registered_source_schematic_sha256),
+            ("reference_board_sha256", registered_source_board_sha256),
+        ):
+            actual_sha256 = _require_hash(
+                reference_sources.get(field), f"reference evaluation.sources.{field}"
+            )
+            if actual_sha256 != registered_sha256:
+                raise ValueError(
+                    f"Reference evaluation {field} differs from the normalized input source registration."
+                )
+        if reference_sources.get("schematic_to_physical_pad_comparison") != "pass":
+            raise ValueError("Reference evaluation schematic-to-physical-pad comparison did not pass.")
         reference_record = {
             "artifact_name": reference_evaluation_path.name,
             "sha256": _sha256(reference_bytes),

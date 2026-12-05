@@ -443,5 +443,81 @@
         "paraphrase": "The API documents horizontal and vertical mirroring as separate operations and exposes the schematic instance transform."
       }
     ]
+  },
+  {
+    "id": "opensource-kicad-autoplace-ranking-2026",
+    "title": "KiCad-Autoplace candidate ranking and routed-finalist selection",
+    "url": "https://github.com/DTU-EKB/KiCad-Autoplace",
+    "local_path": "research/algorithms/snapshots/kicad-autoplace-candidate-ranking-2026-12-04.json",
+    "sha256": "f210ce5c04c93c32f71aeff7ddca4f862f384b8bbd5f708648aa75229fbc221e",
+    "retrieved_at": "2026-12-04T12:10:57Z",
+    "authority": "Project-published source code, tests, README and MIT license at immutable Git commit 12bb5556fc5c1db287285425aea49a1d79dc8ffa",
+    "license_or_terms": "MIT confirmed by LICENSE and README at the inspected commit.",
+    "claims": [
+      "The pure-Python ranker gates on overlap count, aggregates fractional ranks of crossings and HPWL, and applies deterministic geometry-quality tie-breakers.",
+      "The CLI may route a small finalist subset and then rank by measured routed percentage.",
+      "The repository reports a correlation measurement on four boards; this remains an author-reported result and was not independently reproduced here."
+    ],
+    "limitations": [
+      "Separate KiCad plugin and no JLCEDA interoperability evidence.",
+      "Rank aggregation is not Pareto optimization and does not guarantee a complete nondominated candidate set.",
+      "Reported route-quality statistics are corpus-specific and were not independently reproduced."
+    ],
+    "evidence": [
+      {
+        "locator": "plugin/plugins/autoplace/ranking.py:1-103",
+        "paraphrase": "The module defines fractional-rank pre-ordering and a post-routing finalist re-ordering keyed by measured routed percentage."
+      },
+      {
+        "locator": "tests/test_candidate_ranking.py:32-126",
+        "paraphrase": "Headless regressions cover overlap-first legality, combined crossing/HPWL ranks, tie-breaks, deterministic total order, input-order independence and routed-finalist promotion."
+      },
+      {
+        "locator": "cli.py:161-234",
+        "paraphrase": "The multi-seed CLI collects candidate metrics, ranks the gallery, routes the top finalists and re-ranks when measured route results are available."
+      },
+      {
+        "locator": "LICENSE:1-21 and README.md:116-118",
+        "paraphrase": "The source repository declares the MIT license."
+      }
+    ]
+  },
+  {
+    "id": "opensource-kicad-autoplace-ranking-2026-v2",
+    "title": "KiCad-Autoplace candidate ranking and routed-finalist selection",
+    "url": "https://github.com/DTU-EKB/KiCad-Autoplace",
+    "local_path": "research/algorithms/snapshots/kicad-autoplace-candidate-ranking-2026-12-04-v2.json",
+    "sha256": "7dc69d5c3eebad7008f83a3472bb9a792d7b16899b598ea40a1738d20c023c62",
+    "retrieved_at": "2026-12-04T12:10:57Z",
+    "authority": "Project-published source code, tests, README and MIT license at immutable Git commit 12bb5556fc5c1db287285425aea49a1d79dc8ffa",
+    "license_or_terms": "MIT confirmed by LICENSE and README at the inspected commit.",
+    "claims": [
+      "The pure-Python ranker gates on overlap count, aggregates fractional ranks of crossings and HPWL, and applies deterministic tie-breakers.",
+      "The CLI may route a finalist subset and rank by measured routed percentage.",
+      "Reported corpus statistics are repository-author claims and were not independently reproduced."
+    ],
+    "limitations": [
+      "Separate KiCad plugin and no JLCEDA interoperability evidence.",
+      "Rank aggregation is not a Pareto front and does not guarantee a complete nondominated candidate set.",
+      "The FreeRouting integration and reported corpus statistics were not run or reproduced in this project."
+    ],
+    "evidence": [
+      {
+        "locator": "plugin/plugins/autoplace/ranking.py:39-103",
+        "paraphrase": "Fractional-rank pre-ordering combines crossings and HPWL after overlap legality; routed finalists are reordered by measured completion."
+      },
+      {
+        "locator": "tests/test_candidate_ranking.py:32-126",
+        "paraphrase": "Headless tests cover legality-first ranking, proxy tradeoffs, deterministic tie-breaks, input order, and route-result promotion."
+      },
+      {
+        "locator": "cli.py:161-234",
+        "paraphrase": "The multi-seed command collects placement candidates, emits a proxy ranking, routes top finalists, and emits a revised ranking."
+      },
+      {
+        "locator": "LICENSE:1-21 and README.md:116-118",
+        "paraphrase": "The repository declares the MIT license."
+      }
+    ]
   }
 ]

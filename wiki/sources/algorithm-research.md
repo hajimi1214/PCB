@@ -5,7 +5,7 @@
 ## 证据概览
 
 - **经典算法书目**：Lee maze routing、A-star、PathFinder negotiated congestion。Lee/A-star/PathFinder 本批仅核对了出版元数据和题名。它们用于算法定位，未作 PCB 实验性能引用。
-- **PCB 放置研究**：2024 多约束 B*-tree/模拟退火论文，以及 2026 pad 对齐、force-directed placement 和 legalization 论文。两项本次只读取索引摘要，论文指标未独立复核。
+- **PCB 放置研究**：新增了 KiCad-Autoplace 的 MIT 源码案例，包含重叠硬门、crossings/HPWL 分数秩聚合及真实路由 finalist 重排。2024 多约束 B*-tree/模拟退火论文，以及 2026 pad 对齐、force-directed placement 和 legalization 论文仍只读取索引摘要，其指标没有独立复核。2024 多约束 B*-tree/模拟退火论文，以及 2026 pad 对齐、force-directed placement 和 legalization 论文。两项本次只读取索引摘要，论文指标未独立复核。
 - **PCB 自动路由与学习**：CADET、PCBWorld、PCBRouteAgent、RAC、OmniLayout、OmniRouting、Whole-Route 读取了 arXiv 全文。2024 ACO、D3QN、SER-NET、2026 ST-GAT 只读取摘要索引。测试板数、层数、规则和 checker 各不相同。
 - **器件级专用方法**：Whole-Route DDR bus 联合求解、任意角度长度匹配、component-centric RL placement 与 kicad-pycbnew 几何生成均已核正文献全文。它们定位在特定接口或板类。
 - **AI schematic generation**：PCBSchemaGen 读取预印本全文和项目 README，关注 pin-level 结构校验与修复，范围是 schematic 结构。

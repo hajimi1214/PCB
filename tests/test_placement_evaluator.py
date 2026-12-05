@@ -8,6 +8,7 @@ from dataclasses import replace
 from tests.test_placement_engine import evidence, test_problem
 from tools.placement_engine import DifferentialPair, OptimizerConfig, Pose, Relation, optimize_placement, score_candidate
 from tools.placement_evaluator import (
+    _assign_fractional_rank_scores,
     _assign_pareto_fronts,
     compare_candidate_quality,
     evaluate_candidate_quality,
@@ -262,6 +263,7 @@ class PlacementEvaluatorTests(unittest.TestCase):
         candidates = [low_hpwl, low_congestion, dominated]
 
         _assign_pareto_fronts(candidates)
+        _assign_fractional_rank_scores(candidates)
 
         self.assertEqual(low_hpwl["pareto_front"], 1)
         self.assertEqual(low_congestion["pareto_front"], 1)
@@ -269,6 +271,38 @@ class PlacementEvaluatorTests(unittest.TestCase):
         self.assertTrue(low_congestion["is_pareto_optimal"])
         self.assertEqual(dominated["pareto_front"], 2)
         self.assertFalse(dominated["is_pareto_optimal"])
+        self.assertAlmostEqual(low_hpwl["fractional_rank_score"], 1 / 9)
+        self.assertAlmostEqual(low_congestion["fractional_rank_score"], 8 / 9)
+        self.assertAlmostEqual(dominated["fractional_rank_score"], 0.0)
+
+    def test_fractional_rank_compromise_uses_normalized_objective_order_and_ties(self):
+        def candidate(candidate_id, weighted_hpwl, congestion):
+            return {
+                "candidate_id": candidate_id,
+                "feasible": True,
+                "optimizer_hard_violation_count": 0,
+                "weighted_hpwl_mm": weighted_hpwl,
+                "total_hpwl_mm": weighted_hpwl,
+                "differential_pair_hpwl_imbalance_mm": 5.0,
+                "functional_cluster_dispersion_mm": 5.0,
+                "soft_relation_excess_distance_mm": 5.0,
+                "soft_side_mismatch_count": 5.0,
+                "coarse_channel_congestion": congestion,
+                "occupied_area_ratio": 5.0,
+                "edge_access_cost": 5.0,
+            }
+
+        candidates = [
+            candidate("low-hpwl", 10.0, 10.0),
+            candidate("low-congestion", 11.0, 2.0),
+            candidate("dominated", 12.0, 12.0),
+        ]
+        _assign_pareto_fronts(candidates)
+        _assign_fractional_rank_scores(candidates)
+
+        self.assertAlmostEqual(candidates[0]["fractional_rank_score"], 4 / 9)
+        self.assertAlmostEqual(candidates[1]["fractional_rank_score"], 5 / 9)
+        self.assertAlmostEqual(candidates[2]["fractional_rank_score"], 0.0)
 
 
 if __name__ == "__main__":

@@ -13,10 +13,11 @@ from typing import Any, Iterable, Mapping, Sequence
 
 
 ENGINE_ID = "pcb-placement-engine"
-ENGINE_VERSION = "0.3.20"
-ALGORITHM_ID = "constructive-grid+simulated-annealing-v4"
+ENGINE_VERSION = "0.3.26"
+ALGORITHM_ID = "constructive-grid+simulated-annealing-v10"
 ADAPTIVE_SEARCH_MODE = "adaptive_batches_v1"
 SUPPORTED_ROTATIONS = (0, 90, 180, 270)
+PARETO_ARCHIVE_CAPACITY = 16
 
 
 @dataclass(frozen=True)
@@ -723,6 +724,123 @@ class Candidate:
 
 
 @dataclass(frozen=True)
+class _ParetoArchiveEntry:
+    poses: Mapping[str, Pose]
+    score: Score
+
+
+def _pose_map_key(poses: Mapping[str, Pose]) -> tuple[tuple[str, float, float, int, str], ...]:
+    return tuple(
+        (component_id, pose.x_mm, pose.y_mm, pose.rotation, pose.side)
+        for component_id, pose in sorted(poses.items())
+    )
+
+
+def _archive_entry_dominates(left: _ParetoArchiveEntry, right: _ParetoArchiveEntry) -> bool:
+    left_hard_count = left.score.hard_violation_count
+    right_hard_count = right.score.hard_violation_count
+    if left_hard_count != right_hard_count:
+        return left_hard_count < right_hard_count
+    keys = tuple(sorted(left.score.objective_vector))
+    return _candidate_dominates(left.score.objective_vector, right.score.objective_vector, keys)
+
+
+def _archive_entries_equivalent(left: _ParetoArchiveEntry, right: _ParetoArchiveEntry) -> bool:
+    if left.score.hard_violation_count != right.score.hard_violation_count:
+        return False
+    keys = tuple(sorted(left.score.objective_vector))
+    return all(
+        abs(left.score.objective_vector[key] - right.score.objective_vector[key]) <= 1e-12
+        for key in keys
+    )
+
+
+def _archive_crowding_distances(entries: Sequence[_ParetoArchiveEntry]) -> list[float]:
+    distances = [0.0] * len(entries)
+    if len(entries) <= 2:
+        return [math.inf] * len(entries)
+
+    objective_keys = tuple(sorted(entries[0].score.objective_vector))
+    for objective_key in objective_keys:
+        ordered = sorted(
+            range(len(entries)),
+            key=lambda index: (
+                entries[index].score.objective_vector[objective_key],
+                _pose_map_key(entries[index].poses),
+            ),
+        )
+        minimum = entries[ordered[0]].score.objective_vector[objective_key]
+        maximum = entries[ordered[-1]].score.objective_vector[objective_key]
+        objective_range = maximum - minimum
+        if objective_range <= 1e-12:
+            continue
+        distances[ordered[0]] = math.inf
+        distances[ordered[-1]] = math.inf
+        for position in range(1, len(ordered) - 1):
+            index = ordered[position]
+            if math.isinf(distances[index]):
+                continue
+            before = entries[ordered[position - 1]].score.objective_vector[objective_key]
+            after = entries[ordered[position + 1]].score.objective_vector[objective_key]
+            distances[index] += (after - before) / objective_range
+    return distances
+
+
+def _trim_pareto_archive(
+    archive: list[_ParetoArchiveEntry], capacity: int,
+) -> None:
+    if len(archive) <= capacity:
+        return
+
+    distances = _archive_crowding_distances(archive)
+    retained_indices = sorted(
+        range(len(archive)),
+        key=lambda index: (
+            -distances[index],
+            _pose_map_key(archive[index].poses),
+        ),
+    )[:capacity]
+    retained = [archive[index] for index in retained_indices]
+    retained.sort(key=lambda entry: _pose_map_key(entry.poses))
+    archive[:] = retained
+
+
+def _add_to_pareto_archive(
+    archive: list[_ParetoArchiveEntry],
+    poses: Mapping[str, Pose],
+    score: Score,
+    *,
+    capacity: int = PARETO_ARCHIVE_CAPACITY,
+) -> None:
+    if type(capacity) is not int or capacity < 1:
+        raise ValueError("Pareto archive capacity must be a positive integer.")
+    if any(tuple(sorted(entry.score.objective_vector)) != tuple(sorted(score.objective_vector))
+           for entry in archive):
+        raise ValueError("Pareto archive entries must share the same objective inventory.")
+
+    new_entry = _ParetoArchiveEntry(dict(poses), score)
+    for existing in archive:
+        if _archive_entry_dominates(existing, new_entry):
+            return
+        if (_archive_entries_equivalent(existing, new_entry)
+                and _pose_map_key(existing.poses) <= _pose_map_key(new_entry.poses)):
+            return
+
+    archive[:] = [
+        existing
+        for existing in archive
+        if not _archive_entry_dominates(new_entry, existing)
+        and not (
+            _archive_entries_equivalent(existing, new_entry)
+            and _pose_map_key(new_entry.poses) < _pose_map_key(existing.poses)
+        )
+    ]
+    archive.append(new_entry)
+    if len(archive) >= 2 * capacity:
+        _trim_pareto_archive(archive, capacity)
+
+
+@dataclass(frozen=True)
 class OptimizerConfig:
     candidate_count: int = 4
     iterations_per_candidate: int = 1600
@@ -1159,7 +1277,7 @@ def optimize_placement(problem: PlacementProblem, config: OptimizerConfig | None
     candidates: list[Candidate] = []
     failed_starts: list[dict[str, Any]] = []
     adaptive_starts: dict[int, _AnnealState] = {}
-    completed_searches = {}
+    completed_searches: dict[int, _AnnealState] = {}
     for candidate_index in range(config.candidate_count):
         seed = config.random_seed + candidate_index*104729
         initial, failure = _construct_initial(problem, config, seed, candidate_index)
@@ -1167,29 +1285,93 @@ def optimize_placement(problem: PlacementProblem, config: OptimizerConfig | None
             failed_starts.append({"candidate_index":candidate_index,"reason":failure})
             continue
         if config.adaptive_search_batch_size is None:
-            completed_searches[candidate_index] = _anneal(problem, initial, config, random.Random(seed))
+            state = _start_anneal(problem, initial, config, random.Random(seed))
+            _advance_anneal(problem, config, state, config.iterations_per_candidate)
+            completed_searches[candidate_index] = state
         else:
             adaptive_starts[candidate_index] = _start_anneal(problem, initial, config, random.Random(seed))
     search_budget = None
     if config.adaptive_search_batch_size is not None:
         search_budget = _allocate_search_budget(problem, config, adaptive_starts, config.adaptive_search_batch_size)
-        completed_searches = {
-            index: (state.best, state.diagnostics["proposed_move_count"], state.diagnostics)
-            for index, state in adaptive_starts.items()
-        }
-    for candidate_index, (optimized, steps, search_diagnostics) in completed_searches.items():
+        completed_searches = adaptive_starts
+
+    archive_summaries = []
+    for candidate_index, state in completed_searches.items():
+        _trim_pareto_archive(state.pareto_archive, PARETO_ARCHIVE_CAPACITY)
         seed = config.random_seed + candidate_index*104729
-        score, violations = score_candidate(problem, optimized, config)
-        placements = {key: Pose(value.x_mm,value.y_mm,value.rotation,value.side) for key,value in optimized.items()}
-        candidate_digest = _candidate_digest(problem, placements, config, candidate_index)
+        baseline_score, _ = score_candidate(problem, state.best, config)
+        archive_candidates = []
+        seen_candidate_ids: set[str] = set()
+        for entry in state.pareto_archive:
+            score, violations = score_candidate(problem, entry.poses, config)
+            placements = {
+                key: Pose(value.x_mm, value.y_mm, value.rotation, value.side)
+                for key, value in entry.poses.items()
+            }
+            candidate_digest = _candidate_digest(problem, placements, config, candidate_index)
+            if candidate_digest in seen_candidate_ids:
+                continue
+            seen_candidate_ids.add(candidate_digest)
+            archive_candidates.append(Candidate(
+                candidate_id=candidate_digest[:20],problem_id=problem.problem_id,
+                engine_id=ENGINE_ID,engine_version=ENGINE_VERSION,
+                algorithm=ALGORITHM_ID,poses=placements,
+                score=score,violations=violations,functional_clusters=clusters,
+                source_sha256=problem.source_sha256,
+                iteration=state.diagnostics["proposed_move_count"],seed=seed,
+                search_diagnostics=state.diagnostics))
+
+        hard_status_consistent = all(
+            candidate.score.hard_violation_count == baseline_score.hard_violation_count
+            for candidate in archive_candidates
+        )
+        if not hard_status_consistent:
+            raise ValueError("Pareto archive poses do not share the seed's full hard-constraint status.")
+
+        archive_fronts = _candidate_pareto_fronts(archive_candidates)
+        archive_rank_scores = _candidate_fractional_rank_scores(archive_candidates, archive_fronts)
+        selected_from_archive = min(
+            archive_candidates,
+            key=lambda candidate: _candidate_order(
+                candidate,
+                config,
+                archive_fronts[candidate.candidate_id],
+                archive_rank_scores[candidate.candidate_id],
+            ),
+        )
+        selected_score, selected_violations = score_candidate(
+            problem, selected_from_archive.poses, config
+        )
         candidates.append(Candidate(
-            candidate_id=candidate_digest[:20],problem_id=problem.problem_id,
-            engine_id=ENGINE_ID,engine_version=ENGINE_VERSION,
-            algorithm=ALGORITHM_ID,poses=placements,
-            score=score,violations=violations,functional_clusters=clusters,
-            source_sha256=problem.source_sha256,iteration=steps,seed=seed,
-            search_diagnostics=search_diagnostics))
-    candidates.sort(key=lambda candidate: _candidate_order(candidate, config))
+            candidate_id=selected_from_archive.candidate_id,
+            problem_id=selected_from_archive.problem_id,
+            engine_id=selected_from_archive.engine_id,
+            engine_version=selected_from_archive.engine_version,
+            algorithm=selected_from_archive.algorithm,
+            poses=selected_from_archive.poses,
+            score=selected_score,
+            violations=selected_violations,
+            functional_clusters=selected_from_archive.functional_clusters,
+            source_sha256=selected_from_archive.source_sha256,
+            iteration=selected_from_archive.iteration,
+            seed=selected_from_archive.seed,
+            search_diagnostics=selected_from_archive.search_diagnostics,
+        ))
+        archive_summaries.append({
+            "seed": seed,
+            "retained_count": len(state.pareto_archive),
+            "peak_count": state.pareto_archive_peak_size,
+            "selected_candidate_id": selected_from_archive.candidate_id[:20],
+            "full_hard_status_consistent": hard_status_consistent,
+        })
+    pareto_fronts = _candidate_pareto_fronts(candidates)
+    fractional_rank_scores = _candidate_fractional_rank_scores(candidates, pareto_fronts)
+    candidates.sort(key=lambda candidate: _candidate_order(
+        candidate,
+        config,
+        pareto_fronts[candidate.candidate_id],
+        fractional_rank_scores[candidate.candidate_id],
+    ))
     return {
         "engine_id":ENGINE_ID,"engine_version":ENGINE_VERSION,"problem_id":problem.problem_id,
         "source_sha256":problem.source_sha256,"algorithm":ALGORITHM_ID,
@@ -1202,8 +1384,25 @@ def optimize_placement(problem: PlacementProblem, config: OptimizerConfig | None
         "iterations_per_candidate":config.iterations_per_candidate,"total_iterations":total_iterations,
         "congestion_estimator":config.congestion_estimator,
         "feasible_candidate_count":sum(candidate.feasible for candidate in candidates),
+        "pareto_optimal_candidate_count":sum(
+            pareto_fronts[candidate.candidate_id] == 1 for candidate in candidates
+        ),
+        "search_archive": {
+            "method": "bounded_pareto_archive_with_crowding_distance",
+            "capacity_per_seed": PARETO_ARCHIVE_CAPACITY,
+            "selection_within_seed": "hard_status_then_pareto_front_then_mean_normalized_fractional_rank_then_configured_scalar",
+            "seed_summaries": archive_summaries,
+        },
+        "fractional_rank_method":"mean_normalized_objective_rank_within_hard_status_and_pareto_front",
         "selected_candidate_id":candidates[0].candidate_id if candidates else None,
-        "candidates":[candidate_to_dict(candidate) for candidate in candidates],
+        "candidates":[
+            candidate_to_dict(
+                candidate,
+                pareto_fronts[candidate.candidate_id],
+                fractional_rank_scores[candidate.candidate_id],
+            )
+            for candidate in candidates
+        ],
         "failed_starts":failed_starts,
         "functional_clusters":[list(group) for group in clusters],
         "functional_analysis":problem.functional_analysis,
@@ -1228,6 +1427,8 @@ def optimize_placement(problem: PlacementProblem, config: OptimizerConfig | None
         ],
         "fitness_order":[
             "hard_violation_count ascending",
+            "Pareto front ascending within identical hard status",
+            "mean normalized fractional rank across all objectives ascending within identical hard status and Pareto front",
             "configured weighted annealing scalar objective ascending using optimizer_weights, including edge_access_cost and occupied_area_ratio at weight 0.03",
             "candidate_id ascending",
         ],
@@ -1275,13 +1476,19 @@ def optimize_placement(problem: PlacementProblem, config: OptimizerConfig | None
     }
 
 
-def candidate_to_dict(candidate: Candidate) -> dict[str, Any]:
+def candidate_to_dict(
+    candidate: Candidate,
+    pareto_front: int = 1,
+    fractional_rank_score: float = 0.0,
+) -> dict[str, Any]:
     return {
         "candidate_id":candidate.candidate_id,"problem_id":candidate.problem_id,
         "engine_id":candidate.engine_id,"engine_version":candidate.engine_version,
         "algorithm":candidate.algorithm,"source_sha256":candidate.source_sha256,
         "seed":candidate.seed,"iteration":candidate.iteration,"feasible":candidate.feasible,
         "hard_violation_count":candidate.score.hard_violation_count,
+        "pareto_front":pareto_front,
+        "fractional_rank_score":fractional_rank_score,
         "objectives":dict(candidate.score.objective_vector),
         "poses":{key:{"x_mm":pose.x_mm,"y_mm":pose.y_mm,"rotation":pose.rotation,"side":pose.side}
                  for key,pose in sorted(candidate.poses.items())},
@@ -1364,7 +1571,9 @@ def _construct_initial(problem: PlacementProblem, config: OptimizerConfig,
             relation_cost=_incremental_relation_cost(
                 component.component_id,pose,poses,relations_by_component[component.component_id],pad_lookup
             )
-            edge_cost=_nearest_edge_cost(pose.x_mm,pose.y_mm,xmin,ymin,xmax,ymax)
+            edge_cost=(distance_to_polygon(Point(pose.x_mm, pose.y_mm), problem.board_outline)
+                       if {"edge_access", "external_interface_candidate"}
+                       & set(component.functional_labels) else 0.0)
             tie=rng_tie(seed,component.reference,pose.rotation,pose.x_mm,pose.y_mm)
             cost=(local_cost*config.net_length_weight+
                   cluster_cost*config.cluster_compactness_weight+
@@ -1422,6 +1631,8 @@ class _AnnealState:
     mutable: tuple[Component, ...]
     coordinated_pairs: tuple[tuple[Component, Component], ...]
     rng: random.Random
+    pareto_archive: list[_ParetoArchiveEntry]
+    pareto_archive_peak_size: int
 
 
 def _start_anneal(
@@ -1467,10 +1678,14 @@ def _start_anneal(
         )
         for component_id, pose in current.items()
     }
-    return _AnnealState(
+    state = _AnnealState(
         current, dict(current), current_polygons, scalar, scalar, diagnostics,
-        mutable, coordinated_pairs, rng,
+        mutable, coordinated_pairs, rng, [], 0,
     )
+    archive_score = Score(0, score.objective_vector)
+    _add_to_pareto_archive(state.pareto_archive, current, archive_score)
+    state.pareto_archive_peak_size = len(state.pareto_archive)
+    return state
 
 
 def _advance_anneal(
@@ -1556,6 +1771,11 @@ def _advance_anneal(
         diagnostics["scored_move_count"] += 1
         if coordinated:
             diagnostics["coordinated_scored_move_count"] += 1
+        archive_score = Score(0, score.objective_vector)
+        _add_to_pareto_archive(state.pareto_archive, candidate, archive_score)
+        state.pareto_archive_peak_size = max(
+            state.pareto_archive_peak_size, len(state.pareto_archive)
+        )
         candidate_scalar=_scalar_score(score.objective_vector,config)
         delta=candidate_scalar-state.current_scalar
         if delta <= 0:
@@ -1644,9 +1864,131 @@ def _scalar_score(objectives: Mapping[str,float],config:OptimizerConfig)->float:
             0.03*objectives["occupied_area_ratio"])
 
 
-def _candidate_order(candidate: Candidate, config: OptimizerConfig) -> tuple[Any, ...]:
+def _candidate_pareto_fronts(candidates: Sequence[Candidate]) -> dict[str, int]:
+    """Assign nondominated fronts independently within each identical hard status."""
+    if not candidates:
+        return {}
+
+    objective_keys = tuple(sorted(candidates[0].score.objective_vector))
+    if any(tuple(sorted(candidate.score.objective_vector)) != objective_keys for candidate in candidates):
+        raise ValueError("Candidates must share the same placement objective inventory.")
+
+    groups: dict[tuple[bool, int], dict[str, Candidate]] = {}
+    for candidate in candidates:
+        hard_count = candidate.score.hard_violation_count
+        if type(hard_count) is not int or hard_count < 0:
+            raise ValueError("Candidate hard violation count must be a non-negative integer.")
+        hard_status = (hard_count == 0, hard_count)
+        group = groups.setdefault(hard_status, {})
+        if candidate.candidate_id in group:
+            raise ValueError("Candidate IDs must be unique for Pareto ranking.")
+        group[candidate.candidate_id] = candidate
+
+    pareto_fronts: dict[str, int] = {}
+    for group in groups.values():
+        remaining = set(group)
+        front = 1
+        while remaining:
+            nondominated = {
+                candidate_id
+                for candidate_id in sorted(remaining)
+                if not any(
+                    other_id != candidate_id
+                    and _candidate_dominates(
+                        group[other_id].score.objective_vector,
+                        group[candidate_id].score.objective_vector,
+                        objective_keys,
+                    )
+                    for other_id in sorted(remaining)
+                )
+            }
+            if not nondominated:
+                raise ValueError("Candidate Pareto comparison could not identify a front.")
+            for candidate_id in nondominated:
+                pareto_fronts[candidate_id] = front
+            remaining.difference_update(nondominated)
+            front += 1
+    return pareto_fronts
+
+
+def _candidate_dominates(
+    left: Mapping[str, float],
+    right: Mapping[str, float],
+    objective_keys: Sequence[str],
+) -> bool:
+    """Use the same 1e-12 tolerance as the independent quality evaluator."""
+    tolerance = 1e-12
+    no_worse = all(
+        left[key] <= right[key] + tolerance
+        for key in objective_keys
+    )
+    strictly_better = any(
+        left[key] < right[key] - tolerance
+        for key in objective_keys
+    )
+    return no_worse and strictly_better
+
+
+def _candidate_fractional_rank_scores(
+    candidates: Sequence[Candidate],
+    pareto_fronts: Mapping[str, int],
+) -> dict[str, float]:
+    """Rank candidates without mixing the different units of placement objectives."""
+    if not candidates:
+        return {}
+
+    objective_keys = tuple(sorted(candidates[0].score.objective_vector))
+    groups: dict[tuple[int, int], list[Candidate]] = {}
+    for candidate in candidates:
+        group_key = (
+            candidate.score.hard_violation_count,
+            pareto_fronts[candidate.candidate_id],
+        )
+        groups.setdefault(group_key, []).append(candidate)
+
+    scores: dict[str, float] = {}
+    for group in groups.values():
+        candidate_count = len(group)
+        rank_totals = {candidate.candidate_id: 0.0 for candidate in group}
+        for objective_key in objective_keys:
+            ordered = sorted(
+                group,
+                key=lambda candidate: (
+                    candidate.score.objective_vector[objective_key],
+                    candidate.candidate_id,
+                ),
+            )
+            first = 0
+            while first < candidate_count:
+                value = ordered[first].score.objective_vector[objective_key]
+                end = first + 1
+                while (end < candidate_count
+                       and abs(ordered[end].score.objective_vector[objective_key] - value) <= 1e-12):
+                    end += 1
+                normalized_rank = (
+                    ((first + 1 + end) / 2 - 1) / (candidate_count - 1)
+                    if candidate_count > 1
+                    else 0.0
+                )
+                for candidate in ordered[first:end]:
+                    rank_totals[candidate.candidate_id] += normalized_rank
+                first = end
+        objective_count = len(objective_keys)
+        for candidate in group:
+            scores[candidate.candidate_id] = rank_totals[candidate.candidate_id] / objective_count
+    return scores
+
+
+def _candidate_order(
+    candidate: Candidate,
+    config: OptimizerConfig,
+    pareto_front: int = 1,
+    fractional_rank_score: float = 0.0,
+) -> tuple[Any, ...]:
     return (
         candidate.score.hard_violation_count,
+        pareto_front,
+        fractional_rank_score,
         _scalar_score(candidate.score.objective_vector, config),
         candidate.candidate_id,
     )
@@ -1687,9 +2029,25 @@ def _incremental_net_cost(component_id:str,pose:Pose,placed:Mapping[str,Pose],
 
 def _incremental_cluster_cost(component_id:str,pose:Pose,placed:Mapping[str,Pose],
                               neighbor_weights:Mapping[str,float])->float:
-    neighbors=set(neighbor_weights)&set(placed)
-    return sum(math.hypot(pose.x_mm-placed[item].x_mm,pose.y_mm-placed[item].y_mm)
-               for item in neighbors)/max(1,len(neighbors))
+    """Return a criticality-weighted neighbor distance with a legacy zero-weight fallback."""
+    neighbors = sorted(set(neighbor_weights) & set(placed))
+    if not neighbors:
+        return 0.0
+
+    distances = {
+        item: math.hypot(pose.x_mm - placed[item].x_mm, pose.y_mm - placed[item].y_mm)
+        for item in neighbors
+    }
+    positive_weights = {
+        item: max(0.0, neighbor_weights[item])
+        for item in neighbors
+    }
+    total_weight = sum(positive_weights.values())
+    if total_weight <= 0:
+        # Zero or negative-only connectivity retains the legacy equal-neighbor cost.
+        return sum(distances[item] for item in neighbors) / len(neighbors)
+
+    return sum(positive_weights[item] * distances[item] for item in neighbors) / total_weight
 
 
 def _incremental_relation_cost(
@@ -2663,15 +3021,12 @@ def _integrate_squared_box_density(
 
 
 def _edge_access_cost(problem:PlacementProblem,poses:Mapping[str,Pose])->float:
-    xmin,ymin,xmax,ymax=polygon_bounds(problem.board_outline)
     total=0.0
     for component in problem.components:
         if component.component_id not in poses:continue
         x=poses[component.component_id].x_mm;y=poses[component.component_id].y_mm
-        if not component.functional_labels:
-            continue
         if {"edge_access", "external_interface_candidate"} & set(component.functional_labels):
-            total+=min(x-xmin,xmax-x,y-ymin,ymax-y)
+            total+=distance_to_polygon(Point(x, y), problem.board_outline)
     return total
 
 
@@ -3055,7 +3410,3 @@ def _segments_intersect(a:Point,b:Point,c:Point,d:Point)->bool:
 
 def _orientation(a:Point,b:Point,c:Point)->float:
     return (b.x_mm-a.x_mm)*(c.y_mm-a.y_mm)-(b.y_mm-a.y_mm)*(c.x_mm-a.x_mm)
-
-
-def _nearest_edge_cost(x:float,y:float,xmin:float,ymin:float,xmax:float,ymax:float)->float:
-    return min(x-xmin,xmax-x,y-ymin,ymax-y)

@@ -7,6 +7,7 @@ from dataclasses import replace
 from tests.test_placement_engine import SOURCE_SHA, test_problem
 from tools.placement_engine import OptimizerConfig, Point, Pose, _candidate_digest, optimize_placement, transform_point
 from tools.placement_eda_adapter import (
+    _bind_native_pad_geometry,
     _native_pad_geometry,
     _outline_axis_transform_candidates,
     _pad_geometry_matches,
@@ -61,6 +62,10 @@ def adapter_inputs(*, c1_side=None, c1_rotations=None, asymmetric_outline=False)
         ],
         "components": [
             {"id": component.component_id, "designator": component.reference,
+             "x": 500,
+             "y": 600,
+             "rotation": 0,
+             "layer": 1,
              "device_uuid": component.device_id,
              "footprint_uuid": f"imported-{component.footprint_id}",
              "footprint_library_uuid": "footprint-library",
@@ -69,8 +74,8 @@ def adapter_inputs(*, c1_side=None, c1_rotations=None, asymmetric_outline=False)
                      "id": f"native-{pad.primitive_id}",
                      "number": pad.number,
                      "net": pad.net_id,
-                     "x": 0,
-                     "y": 0,
+                     "x": 500 + pad.local_x_mm / 0.0254,
+                     "y": 600 + pad.local_y_mm / 0.0254,
                      "layer": 1,
                      "pad_shape": [
                          {"rect": "RECT", "circle": "ROUND", "oval": "OVAL"}[pad.shape],
@@ -173,6 +178,62 @@ def prepare_adapter(arguments, **kwargs):
 
 
 class PlacementEdaAdapterTests(unittest.TestCase):
+    def test_repeated_identical_pads_are_bound_by_observed_local_centers(self):
+        source = [
+            {
+                "source_pad_id": "source-left",
+                "number": "7",
+                "local_x_mm": -0.5,
+                "local_y_mm": 0.5,
+                "geometry": {"shape":"RECT","size_mil":[10,20],
+                             "hole_diameter_mil":None,"metallization":True},
+            },
+            {
+                "source_pad_id": "source-right",
+                "number": "7",
+                "local_x_mm": 0.5,
+                "local_y_mm": 0.5,
+                "geometry": {"shape":"RECT","size_mil":[10,20],
+                             "hole_diameter_mil":None,"metallization":True},
+            },
+        ]
+        center = (100.0, 200.0)
+        native = [
+            {"id":"native-right","number":"7","x":center[0] + 0.5 / 0.0254,
+             "y":center[1] - 0.5 / 0.0254,"pad_shape":["RECT",10,20,0],
+             "hole":None,"metallization":True},
+            {"id":"native-left","number":"7","x":center[0] - 0.5 / 0.0254,
+             "y":center[1] - 0.5 / 0.0254,"pad_shape":["RECT",10,20,0],
+             "hole":None,"metallization":True},
+        ]
+
+        _bind_native_pad_geometry(
+            source, native, component_reference="U3",
+            component_x=center[0], component_y=center[1], component_rotation=0,
+            component_layer=1,
+            scale_x=39.37007874015748, scale_y=-39.37007874015748,
+        )
+
+        self.assertEqual([pad["native_pad_id"] for pad in source],
+                         ["native-left", "native-right"])
+        native[1]["x"] = native[0]["x"]
+        source[0].pop("native_pad_id")
+        source[1].pop("native_pad_id")
+        with self.assertRaisesRegex(ValueError, "local center do not uniquely match"):
+            _bind_native_pad_geometry(
+                source, native, component_reference="U3",
+                component_x=center[0], component_y=center[1], component_rotation=0,
+                component_layer=1,
+                scale_x=39.37007874015748, scale_y=-39.37007874015748,
+            )
+        with self.assertRaisesRegex(ValueError, "zero-angle top-side target component"):
+            _bind_native_pad_geometry(
+                source, native, component_reference="U3",
+                component_x=center[0], component_y=center[1], component_rotation=0,
+                component_layer=2, scale_x=39.37007874015748,
+                scale_y=-39.37007874015748,
+            )
+
     def test_real_pro_signal_layer_inventory_uses_only_outer_copper_for_components(self):
         args = list(adapter_inputs(c1_side="bottom"))
         layers = [{"id": layer, "type": "SIGNAL", "layerStatus": 1, "locked": False}

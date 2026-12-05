@@ -17,7 +17,11 @@ def _write_json(path: Path, payload) -> None:
 def _fixture(directory: Path):
     input_data = {
         "problem_id": "public-example",
-        "source": {"sha256": "a" * 64},
+        "source": {"sha256": "a" * 64, "board_id": "b" * 64},
+        "functional_analysis": {
+            "source_schematic_sha256": "c" * 64,
+            "source_sha256": "a" * 64,
+        },
         "connectivity": {"verified": True},
         "hard_rules": {"verified": True},
         "constraints": {"unknown_hard_constraints": []},
@@ -96,6 +100,25 @@ def _fixture(directory: Path):
     return input_path, candidate_path, verification_path
 
 
+def _reference_evaluation_fixture(directory: Path, input_path: Path, candidate_path: Path) -> Path:
+    input_data = json.loads(input_path.read_text(encoding="utf-8"))
+    reference_path = directory / "reference-evaluation.json"
+    _write_json(reference_path, {
+        "status": "reference_routes_compared",
+        "sources": {
+            "normalized_problem_sha256": hashlib.sha256(input_path.read_bytes()).hexdigest(),
+            "candidate_result_sha256": hashlib.sha256(candidate_path.read_bytes()).hexdigest(),
+            "reference_schematic_sha256": (
+                input_data["functional_analysis"]["source_schematic_sha256"]
+            ),
+            "reference_board_sha256": input_data["source"]["board_id"],
+            "schematic_to_physical_pad_comparison": "pass",
+        },
+        "scope": "Post-generation comparison only.",
+    })
+    return reference_path
+
+
 class PlacementExperimentTests(unittest.TestCase):
     def test_records_hash_bound_pose_free_case_scoped_summary(self):
         with TemporaryDirectory() as directory:
@@ -112,6 +135,7 @@ class PlacementExperimentTests(unittest.TestCase):
             )
 
         self.assertEqual(record["artifacts"]["normalized_input"]["sha256"], expected_input_hash)
+        self.assertIsNone(record["artifacts"]["reference_evaluation"])
         self.assertEqual(record["hard_gate"]["eligible_candidate_count"], 0)
         self.assertFalse(record["optimizer_origin"]["verified"])
         self.assertIn("optimizer_origin_not_verified", record["failure_reasons"])
@@ -125,6 +149,64 @@ class PlacementExperimentTests(unittest.TestCase):
         serialized = json.dumps(record)
         self.assertNotIn("poses", serialized)
         self.assertNotIn("x_mm", serialized)
+
+    def test_accepts_reference_evaluation_bound_to_registered_sources(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            input_path, candidate_path, verification_path = _fixture(root)
+            reference_path = _reference_evaluation_fixture(root, input_path, candidate_path)
+
+            record = build_experiment_record(
+                input_path,
+                candidate_path,
+                verification_path,
+                experiment_id="reference-run",
+                hypothesis="Record a source-bound reference-route comparison.",
+                reference_evaluation_path=reference_path,
+            )
+
+        self.assertEqual(
+            record["artifacts"]["reference_evaluation"]["status"],
+            "reference_routes_compared",
+        )
+
+    def test_rejects_missing_or_forged_reference_evaluation_fields(self):
+        mutations = (
+            ("status", None, "Reference evaluation status"),
+            ("normalized_problem_sha256", None, "different normalized input"),
+            ("candidate_result_sha256", None, "different candidate result"),
+            ("reference_schematic_sha256", None, "SHA-256"),
+            ("reference_schematic_sha256", "d" * 64, "differs from the normalized input"),
+            ("reference_board_sha256", None, "SHA-256"),
+            ("reference_board_sha256", "e" * 64, "differs from the normalized input"),
+            ("schematic_to_physical_pad_comparison", None, "comparison did not pass"),
+            ("schematic_to_physical_pad_comparison", "fail", "comparison did not pass"),
+        )
+        for field, value, message in mutations:
+            with self.subTest(field=field, value=value), TemporaryDirectory() as directory:
+                root = Path(directory)
+                input_path, candidate_path, verification_path = _fixture(root)
+                reference_path = _reference_evaluation_fixture(root, input_path, candidate_path)
+                reference_data = json.loads(reference_path.read_text(encoding="utf-8"))
+                if value is None:
+                    reference_data["sources"].pop(field, None)
+                    if field == "status":
+                        reference_data.pop(field, None)
+                elif field == "status":
+                    reference_data[field] = "fabricated_status"
+                else:
+                    reference_data["sources"][field] = value
+                _write_json(reference_path, reference_data)
+
+                with self.assertRaisesRegex(ValueError, message):
+                    build_experiment_record(
+                        input_path,
+                        candidate_path,
+                        verification_path,
+                        experiment_id="invalid-reference-run",
+                        hypothesis="Reject incomplete or forged reference evidence.",
+                        reference_evaluation_path=reference_path,
+                    )
 
     def test_legacy_experiment_list_keeps_history_without_promoting_it(self):
         with TemporaryDirectory() as directory:

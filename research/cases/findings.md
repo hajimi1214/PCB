@@ -176,3 +176,11 @@ kicad-source-manifest.json 仅保存固定 commit 下 KiCad 源文件路径、�
 ### USB-IF 直插 Micro-B 护套边界
 
 Minimal R3/S1 选用的 Micro-B 插座可按 USB-IF Rev 1.01 图 4-5 核查标准直插插头的横向包胶尺寸。包胶宽度最大 10.6 mm、高度最大 8.5 mm。将其转为目标板布置约束还缺机壳基准、开口、线缆行程及装配公差。该图只供本地核读，来源记录保存官方归档路径与哈希。[来源和许可](../../wiki/sources/cases-research.md#case-usbif-micro-b-plug-overmold)
+
+### SparkFun MicroMod RP2040 四层机械接口补充挑战 — 2026-12-04
+
+SparkFun 的官方 EAGLE 源归档提供一块 22 × 22 mm 的四层 RP2040 模组和 keyed MicroMod M.2 卡边连接器。原理图、PCB、连接器封装和明确的 Device.connect Pin-to-Pad 映射均在同一归档中。PCB 源文件将层序写为 (1+2*15+16)，板框图明确标注 0.8 mm 和四层设计。官方尺寸图给出板框包络和连接器缺口，官方 hookup guide 说明该模组通过 M.2 安装到 carrier，并给出 MicroMod pinout。板框、层数和卡边接口可为布局问题提供比 RP2040 Minimal 更多的机械与分层输入。
+
+本地 EAGLE 提取器读取了源原理图和源 PCB，器件 Device.connect 映射存在，所有已声明连接的 Pad-Net 与 Net 分区比较均无差异，但整体比较状态为 fail。原因是七个未连接的逻辑引脚和物理 Pad 没有显式 NC 记录，另有六个板上物理 Pad 不在原理图映射清单内。EAGLE 几何适配器也尚未提供完整、已验证的封装 courtyard。因此不能把该源直接宣称为完整的 placement 输入或网表通过。仅限本机的哈希绑定提取摘要为 ignored local/board-challenges/analysis/micromod-rp2040-eagle-source-check-v1.json。
+
+该来源补足了板框、四层声明、板厚标注、M.2 卡边接口和封装级 Pin-to-Pad 源证据，但仍没有选定 carrier/外壳及装配方向、容差堆叠、当前订单压合结构、受控阻抗测试、热验收或 PI 验收条件。SparkFun 产品页在检索时标注该产品已退市。该板可作为机械/多层/EAGLE 解析的补充 challenge，不替换电气比较更干净的当前 RP2040 Minimal 输入。来源为 [case-sparkfun-micromod-rp2040-eagle-design-files]、[case-sparkfun-micromod-rp2040-board-dimensions]、[case-sparkfun-micromod-rp2040-hookup-guide] 与 [case-sparkfun-micromod-rp2040-product-status]。

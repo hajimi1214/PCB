@@ -76,3 +76,11 @@ KiCad 10 文档提供 3D Viewer、STEP 导出、CLI DRC/ERC/网表/制造导出�
 ## KiCad 原理图连接输入
 
 Schematic-to-placement 适配需要先把库符号局部引脚坐标按实例旋转和镜像变换到图纸坐标，再按 wire、junction、label、power symbol 和显式 No-Connect 建立 pin-net 图。KiCad 的镜像标志是变换的一部分，不能把元件框的方向当作引脚编号或网络证据。实现后，必须把图纸得到的 `(reference, pin number, net)` 同评测板的每个物理Pad实例声明做独立多重集比较，核对器件实例 UUID、封装标识、重复物理Pad与机械孔，只有比较通过的网络模型才能进入布局输入。镜像语义来源见 [KiCad mirror source record](snapshots/kicad-schematic-symbol-mirror-2026-11-27.json)。这项比较验证声明连接映射，不验证铜几何、规则或功能。
+
+## Open-source PCB multi-seed placement ranking implementation
+
+On 2026-12-04, inspected the MIT-licensed KiCad-Autoplace repository at commit 12bb5556fc5c1db287285425aea49a1d79dc8ffa. It is a standalone KiCad plugin. Its multi-seed generator runs separate placements from copies of one board model. Candidate pre-ranking puts remaining courtyard overlaps first, then adds the mean fractional ranks of crossings and HPWL, followed by deterministic tie-breakers for sheet spread, pinch, decoupling proximity, and seed. The CLI can route a configurable finalist subset with FreeRouting and promote candidates by measured route-completion percentage. File hashes and source locators are in the opensource-kicad-autoplace-ranking-2026-v2 entry of sources.json.
+
+The transferable evaluation pattern is to rank hard geometric legality before soft scores, normalize unlike proxy units before combining them, and make ordering independent of parallel completion order. Fractional-rank aggregation gives one scale-free compromise order. It does not retain a complete Pareto front. Routing finalist re-ranking only becomes transferable after calibration with a frozen EDA/router, rules, board class, and search budget.
+
+The repository comments report 76 placements across four boards, a Spearman correlation measurement, and fewer forced wire bridges among selected candidates. This task inspected code, tests, README, and license but did not replay the experiment. Those figures remain repository-author claims. The plugin is not part of KiCad upstream. Its FreeRouting results were not rerun, and no JLCEDA interoperability is evidenced.

@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 from datetime import datetime, timezone
+import math
 from pathlib import Path
 import sys
 from typing import Any, Mapping
@@ -19,6 +20,7 @@ from tools.board_challenge import (
 )
 from tools.placement_cli import read_problem, _write_new_file
 from tools.placement_evaluator import evaluate_candidate_quality
+from tools.placement_engine import ENGINE_ID, Pose, _candidate_digest
 
 
 def evaluate_reference_route_metrics(
@@ -217,6 +219,106 @@ def evaluate_reference_route_metrics(
     }
 
 
+def _validate_candidate_result(problem, config, result: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Bind every evaluated pose to the exact normalized problem and optimizer digest."""
+    if result.get("problem_id") != problem.problem_id:
+        raise ValueError("Candidate result problem identity differs from the normalized input.")
+    if result.get("source_sha256") != problem.source_sha256:
+        raise ValueError("Candidate result source hash differs from the normalized input.")
+    if result.get("engine_id") != ENGINE_ID:
+        raise ValueError("Candidate result optimizer identity is unsupported.")
+
+    engine_version = result.get("engine_version")
+    algorithm = result.get("algorithm")
+    if not isinstance(engine_version, str) or not engine_version or not isinstance(algorithm, str) or not algorithm:
+        raise ValueError("Candidate result optimizer version or algorithm is missing.")
+
+    candidates = result.get("candidates")
+    candidate_count = result.get("candidate_count")
+    requested_candidate_count = result.get("requested_candidate_count")
+    if (not isinstance(candidates, list)
+            or type(candidate_count) is not int
+            or candidate_count != len(candidates)
+            or type(requested_candidate_count) is not int
+            or requested_candidate_count != config.candidate_count):
+        raise ValueError("Candidate result inventory differs from the optimizer configuration.")
+
+    component_ids = {component.component_id for component in problem.components}
+    seen_indices: set[int] = set()
+    seen_ids: set[str] = set()
+    for candidate in candidates:
+        if not isinstance(candidate, Mapping):
+            raise ValueError("Candidate result contains a malformed candidate.")
+        if (candidate.get("problem_id") != problem.problem_id
+                or candidate.get("source_sha256") != problem.source_sha256
+                or candidate.get("engine_id") != ENGINE_ID
+                or candidate.get("engine_version") != engine_version
+                or candidate.get("algorithm") != algorithm):
+            raise ValueError("Candidate metadata differs from its normalized problem or optimizer result.")
+
+        candidate_id = candidate.get("candidate_id")
+        if not isinstance(candidate_id, str) or candidate_id in seen_ids:
+            raise ValueError("Candidate IDs must be present and unique.")
+        seen_ids.add(candidate_id)
+
+        seed = candidate.get("seed")
+        if not isinstance(seed, int) or isinstance(seed, bool):
+            raise ValueError("Candidate seed must be an integer.")
+        seed_offset = seed - config.random_seed
+        if seed_offset < 0 or seed_offset % 104729 != 0:
+            raise ValueError("Candidate seed does not belong to the configured optimizer sequence.")
+        candidate_index = seed_offset // 104729
+        if candidate_index >= config.candidate_count or candidate_index in seen_indices:
+            raise ValueError("Candidate seed does not identify a unique requested candidate index.")
+        seen_indices.add(candidate_index)
+
+        raw_poses = candidate.get("poses")
+        if not isinstance(raw_poses, Mapping) or set(raw_poses) != component_ids:
+            raise ValueError("Candidate pose inventory differs from the normalized component inventory.")
+        poses = {}
+        for component_id, raw_pose in raw_poses.items():
+            if not isinstance(raw_pose, Mapping):
+                raise ValueError(f"Candidate pose for {component_id} is malformed.")
+            x_mm = raw_pose.get("x_mm")
+            y_mm = raw_pose.get("y_mm")
+            rotation = raw_pose.get("rotation")
+            side = raw_pose.get("side")
+            if (type(x_mm) not in {int, float} or not math.isfinite(x_mm)
+                    or type(y_mm) not in {int, float} or not math.isfinite(y_mm)
+                    or not isinstance(rotation, int) or isinstance(rotation, bool)
+                    or not isinstance(side, str)):
+                raise ValueError(f"Candidate pose for {component_id} has invalid values.")
+            pose = Pose(float(x_mm), float(y_mm), rotation, side)
+            pose.validate()
+            poses[component_id] = pose
+
+        expected_candidate_id = _candidate_digest(
+            problem,
+            poses,
+            config,
+            candidate_index,
+            engine_version=engine_version,
+        )[:20]
+        if candidate_id != expected_candidate_id:
+            raise ValueError("Candidate ID does not match its optimizer-owned pose digest.")
+
+    failed_starts = result.get("failed_starts")
+    if not isinstance(failed_starts, list):
+        raise ValueError("Candidate result failed-start inventory is malformed.")
+    for failed_start in failed_starts:
+        if not isinstance(failed_start, Mapping):
+            raise ValueError("Candidate result contains a malformed failed start.")
+        candidate_index = failed_start.get("candidate_index")
+        if (not isinstance(candidate_index, int) or isinstance(candidate_index, bool)
+                or not 0 <= candidate_index < config.candidate_count
+                or candidate_index in seen_indices):
+            raise ValueError("Failed-start index is invalid or duplicates a candidate index.")
+        seen_indices.add(candidate_index)
+    if seen_indices != set(range(config.candidate_count)):
+        raise ValueError("Candidate and failed-start inventories do not cover every requested start.")
+    return candidates
+
+
 def evaluate_files(
     *,
     problem_path: Path,
@@ -225,13 +327,16 @@ def evaluate_files(
     reference_board_path: Path,
 ) -> dict[str, Any]:
     input_hash = hashlib.sha256(problem_path.read_bytes()).hexdigest()
-    problem, _ = read_problem(problem_path)
+    problem, config = read_problem(problem_path)
     if hashlib.sha256(problem_path.read_bytes()).hexdigest() != input_hash:
         raise ValueError("Normalized placement input changed while it was being read.")
     result_bytes = candidate_path.read_bytes()
     result = json.loads(result_bytes)
+    if not isinstance(result, Mapping):
+        raise ValueError("Candidate result must be a JSON object.")
     if result.get("problem_input_sha256") != input_hash:
         raise ValueError("Candidate result is not bound to the supplied normalized input.")
+    candidates = _validate_candidate_result(problem, config, result)
     if problem.source_board_id != hashlib.sha256(reference_board_path.read_bytes()).hexdigest():
         raise ValueError("Reference Board digest differs from the Board bound into the placement input.")
 
@@ -258,9 +363,6 @@ def evaluate_files(
         raise ValueError("Reference schematic-to-pad declaration comparison must pass before route comparison.")
 
     board_root = read_sexpr(reference_board_path)
-    candidates = result.get("candidates")
-    if not isinstance(candidates, list) or len(candidates) != result.get("candidate_count"):
-        raise ValueError("Candidate result inventory is incomplete or malformed.")
     comparisons = [
         evaluate_reference_route_metrics(problem, candidate, schematic, board_root)
         for candidate in candidates

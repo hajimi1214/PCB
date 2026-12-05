@@ -54,7 +54,7 @@ MAX_PLACEMENT_PAD_GROUP_SIDE_SIZE = 256
 # All pass-scoped limits below are multiplied by this fixed count at the entry point.
 OPTIMIZER_PIPELINE_PASS_COUNT = 2
 MAX_PLACEMENT_PAD_GROUP_PAIR_WORK = 32768
-MAX_PLACEMENT_ITERATION_WORK_PER_OPTIMIZER_PASS = 3_700_000
+MAX_PLACEMENT_ITERATION_WORK_PER_OPTIMIZER_PASS = 5_200_000
 MAX_PLACEMENT_GEOMETRY_WORK_PER_VERIFICATION_PASS = 1_000_000
 MAX_PLACEMENT_INITIAL_GRID_WORK_PER_OPTIMIZER_PASS = 110_000_000_000
 MAX_PLACEMENT_INITIAL_POSES_PER_COMPONENT = 250_000
@@ -960,6 +960,7 @@ def _placement_bbox_cell_score_work(
     config: Any,
     total_iterations_per_optimizer_pass: int,
     optimizer_pass_count: int,
+    archive_score_calls_per_optimizer_pass: int = 0,
 ) -> tuple[int, int, int]:
     """Bound bbox-grid congestion work across optimizer replay and independent scoring."""
     if config.congestion_estimator != "bbox_cells_v1":
@@ -998,7 +999,8 @@ def _placement_bbox_cell_score_work(
 
     score_call_count = (
         optimizer_pass_count
-        * (total_iterations_per_optimizer_pass + 2 * config.candidate_count)
+        * (total_iterations_per_optimizer_pass + 2 * config.candidate_count
+           + archive_score_calls_per_optimizer_pass)
         + config.candidate_count
     )
     total_score_work = capped_product(per_score_work, score_call_count, total_score_limit)
@@ -1197,6 +1199,7 @@ class PcbMcpServer:
             if str(self.root) not in sys.path:
                 sys.path.insert(0, str(self.root))
             from tools.placement_cli import read_problem
+            from tools.placement_engine import PARETO_ARCHIVE_CAPACITY
 
             problem, optimizer_config = read_problem(input_path)
         except Exception as exc:
@@ -1230,6 +1233,13 @@ class PcbMcpServer:
         total_iterations_per_pass = (
             optimizer_config.candidate_count * optimizer_config.iterations_per_candidate
         )
+        archive_entries_per_candidate = min(
+            PARETO_ARCHIVE_CAPACITY,
+            optimizer_config.iterations_per_candidate + 1,
+        )
+        archive_score_calls_per_pass = (
+            optimizer_config.candidate_count * archive_entries_per_candidate
+        )
         if total_iterations_per_pass > MAX_PLACEMENT_TOTAL_ITERATIONS:
             raise ToolError(
                 f"MCP placement runs are limited to {MAX_PLACEMENT_TOTAL_ITERATIONS} optimizer iterations."
@@ -1243,7 +1253,9 @@ class PcbMcpServer:
         )
         # Simulated-annealing proposals and hard-geometry gates are also replayed twice.
         full_pipeline_iteration_geometry_work = (
-            iteration_geometry_work_per_pass * OPTIMIZER_PIPELINE_PASS_COUNT
+            (iteration_geometry_work_per_pass
+             + archive_score_calls_per_pass * per_proposal_geometry_work)
+            * OPTIMIZER_PIPELINE_PASS_COUNT
         )
         full_pipeline_iteration_geometry_work_limit = (
             OPTIMIZER_PIPELINE_PASS_COUNT * MAX_PLACEMENT_ITERATION_GEOMETRY_WORK_PER_OPTIMIZER_PASS
@@ -1258,6 +1270,7 @@ class PcbMcpServer:
                 optimizer_config,
                 total_iterations_per_pass,
                 OPTIMIZER_PIPELINE_PASS_COUNT,
+                archive_score_calls_per_pass,
             )
         )
         if bbox_cells_per_score > MAX_PLACEMENT_BBOX_CELLS_PER_SCORE:
@@ -1265,12 +1278,29 @@ class PcbMcpServer:
         if bbox_cell_score_work > MAX_PLACEMENT_BBOX_CELL_SCORE_WORK:
             raise ToolError("Normalized placement input exceeds the bbox congestion score-call budget.")
         # The general linear proposal-work allowance is pass-scoped as well.
-        iteration_work_per_pass = total_iterations_per_pass * sum(
+        model_work_per_iteration = sum(
             structure[key]
             for key in (
                 "components", "pads", "nets", "endpoints", "relations", "keepouts",
                 "edge_anchors", "differential_pairs", "polygon_vertices", "pad_group_pair_work",
             )
+        )
+        archive_comparison_work = total_iterations_per_pass * (
+            2 * PARETO_ARCHIVE_CAPACITY * 9
+        )
+        archive_trimming_batches = math.ceil(
+            total_iterations_per_pass / PARETO_ARCHIVE_CAPACITY
+        )
+        archive_trimming_work = (
+            archive_trimming_batches
+            * 2 * PARETO_ARCHIVE_CAPACITY * 9
+            * math.ceil(math.log2(max(2, 2 * PARETO_ARCHIVE_CAPACITY)))
+        )
+        iteration_work_per_pass = (
+            (total_iterations_per_pass + archive_score_calls_per_pass)
+            * model_work_per_iteration
+            + archive_comparison_work
+            + archive_trimming_work
         )
         full_pipeline_iteration_work = iteration_work_per_pass * OPTIMIZER_PIPELINE_PASS_COUNT
         full_pipeline_iteration_work_limit = (

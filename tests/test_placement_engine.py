@@ -42,9 +42,15 @@ from tools.placement_engine import (
     _start_anneal,
     _candidate_digest,
     _candidate_order,
+    _candidate_pareto_fronts,
+    _ParetoArchiveEntry,
+    _add_to_pareto_archive,
     _scalar_score,
+    _incremental_cluster_cost,
+    _edge_access_cost,
 )
 from unittest.mock import patch
+from tools.placement_evaluator import compare_candidate_quality
 
 
 SOURCE_SHA = "a" * 64
@@ -411,10 +417,18 @@ class PlacementEngineTests(unittest.TestCase):
             edge_access_weight=0.2,
         )
 
-        ranked_with_edge_access = sorted(candidates, key=lambda item: _candidate_order(item, config))
+        pareto_fronts = _candidate_pareto_fronts(candidates)
+        ranked_with_edge_access = sorted(
+            candidates,
+            key=lambda item: _candidate_order(item, config, pareto_fronts[item.candidate_id]),
+        )
         ranked_without_edge_access = sorted(
             candidates,
-            key=lambda item: _candidate_order(item, replace(config, edge_access_weight=0.0)),
+            key=lambda item: _candidate_order(
+                item,
+                replace(config, edge_access_weight=0.0),
+                pareto_fronts[item.candidate_id],
+            ),
         )
 
         self.assertEqual(
@@ -424,6 +438,129 @@ class PlacementEngineTests(unittest.TestCase):
         self.assertEqual(
             [candidate.candidate_id for candidate in ranked_without_edge_access],
             ["a", "b", "infeasible"],
+        )
+
+    def test_candidate_pareto_fronts_preserve_objective_tradeoffs(self):
+        objectives = {
+            "weighted_hpwl_mm": 0.0,
+            "total_hpwl_mm": 0.0,
+            "differential_pair_hpwl_imbalance_mm": 0.0,
+            "functional_cluster_dispersion_mm": 0.0,
+            "soft_relation_excess_distance_mm": 0.0,
+            "soft_side_mismatch_count": 0.0,
+            "coarse_channel_congestion": 0.0,
+            "occupied_area_ratio": 0.0,
+            "edge_access_cost": 0.0,
+        }
+        low_hpwl = dict(objectives, weighted_hpwl_mm=1.0, coarse_channel_congestion=10.0)
+        low_congestion = dict(objectives, weighted_hpwl_mm=10.0, coarse_channel_congestion=1.0)
+        dominated = dict(objectives, weighted_hpwl_mm=11.0, coarse_channel_congestion=11.0)
+        candidates = [
+            SimpleNamespace(candidate_id="low-hpwl", score=Score(0, low_hpwl)),
+            SimpleNamespace(candidate_id="low-congestion", score=Score(0, low_congestion)),
+            SimpleNamespace(candidate_id="dominated", score=Score(0, dominated)),
+        ]
+
+        pareto_fronts = _candidate_pareto_fronts(candidates)
+
+        self.assertEqual(pareto_fronts["low-hpwl"], 1)
+        self.assertEqual(pareto_fronts["low-congestion"], 1)
+        self.assertEqual(pareto_fronts["dominated"], 2)
+
+    def test_search_archive_keeps_tradeoffs_and_drops_dominated_entries(self):
+        archive = []
+        _add_to_pareto_archive(
+            archive,
+            {"c1": Pose(1, 1, 0, "top")},
+            Score(0, {"length": 1.0, "congestion": 5.0}),
+        )
+        _add_to_pareto_archive(
+            archive,
+            {"c1": Pose(2, 1, 0, "top")},
+            Score(0, {"length": 5.0, "congestion": 1.0}),
+        )
+        _add_to_pareto_archive(
+            archive,
+            {"c1": Pose(3, 1, 0, "top")},
+            Score(0, {"length": 3.0, "congestion": 6.0}),
+        )
+
+        self.assertEqual(len(archive), 2)
+        self.assertEqual(
+            {tuple(entry.score.objective_vector.values()) for entry in archive},
+            {(1.0, 5.0), (5.0, 1.0)},
+        )
+
+    def test_search_archive_prefers_lower_hard_violation_count(self):
+        archive = [
+            _ParetoArchiveEntry(
+                {"c1": Pose(1, 1, 0, "top")},
+                Score(1, {"length": 0.1, "congestion": 0.1}),
+            )
+        ]
+
+        _add_to_pareto_archive(
+            archive,
+            {"c1": Pose(2, 1, 0, "top")},
+            Score(0, {"length": 10.0, "congestion": 10.0}),
+        )
+
+        self.assertEqual(len(archive), 1)
+        self.assertEqual(archive[0].score.hard_violation_count, 0)
+
+    def test_search_archive_capacity_prunes_crowded_interior_entries(self):
+        archive = []
+        for x, length, congestion in (
+            (1, 0.0, 3.0),
+            (2, 1.0, 2.0),
+            (3, 2.0, 1.5),
+            (4, 3.0, 0.0),
+        ):
+            _add_to_pareto_archive(
+                archive,
+                {"c1": Pose(x, 1, 0, "top")},
+                Score(0, {"length": length, "congestion": congestion}),
+                capacity=2,
+            )
+
+        self.assertEqual(len(archive), 2)
+        self.assertEqual(
+            {entry.score.objective_vector["length"] for entry in archive},
+            {0.0, 3.0},
+        )
+
+    def test_candidate_order_prioritizes_hard_violations_before_pareto_front(self):
+        objectives = {
+            "weighted_hpwl_mm": 0.0,
+            "total_hpwl_mm": 0.0,
+            "differential_pair_hpwl_imbalance_mm": 0.0,
+            "functional_cluster_dispersion_mm": 0.0,
+            "soft_relation_excess_distance_mm": 0.0,
+            "soft_side_mismatch_count": 0.0,
+            "coarse_channel_congestion": 0.0,
+            "occupied_area_ratio": 0.0,
+            "edge_access_cost": 0.0,
+        }
+        best = SimpleNamespace(candidate_id="feasible-best", score=Score(0, objectives))
+        dominated = SimpleNamespace(
+            candidate_id="feasible-dominated",
+            score=Score(0, dict(objectives, weighted_hpwl_mm=10.0, coarse_channel_congestion=10.0)),
+        )
+        infeasible = SimpleNamespace(candidate_id="infeasible", score=Score(1, objectives))
+        candidates = [infeasible, dominated, best]
+        config = OptimizerConfig(candidate_count=1, iterations_per_candidate=1)
+        pareto_fronts = _candidate_pareto_fronts(candidates)
+
+        ranked = sorted(candidates, key=lambda item: _candidate_order(
+            item, config, pareto_fronts[item.candidate_id]
+        ))
+
+        self.assertEqual(pareto_fronts["feasible-best"], 1)
+        self.assertEqual(pareto_fronts["feasible-dominated"], 2)
+        self.assertEqual(pareto_fronts["infeasible"], 1)
+        self.assertEqual(
+            [candidate.candidate_id for candidate in ranked],
+            ["feasible-best", "feasible-dominated", "infeasible"],
         )
 
     def test_pose_validation_rejects_boolean_and_coerced_coordinate_types(self):
@@ -525,10 +662,59 @@ class PlacementEngineTests(unittest.TestCase):
         self.assertEqual(first["candidate_count"], 3)
         self.assertEqual(first["feasible_candidate_count"], 3)
         self.assertEqual(first["candidates"], second["candidates"])
-        self.assertTrue(all(candidate["algorithm"] == "constructive-grid+simulated-annealing-v4"
+        self.assertEqual(first["selected_candidate_id"], first["candidates"][0]["candidate_id"])
+        self.assertEqual(
+            first["pareto_optimal_candidate_count"],
+            sum(candidate["pareto_front"] == 1 for candidate in first["candidates"]),
+        )
+        independent_quality = compare_candidate_quality(problem, first["candidates"], config)
+        independently_ranked = {
+            candidate["candidate_id"]: candidate["pareto_front"]
+            for candidate in independent_quality["candidates"]
+        }
+        self.assertEqual(
+            {candidate["candidate_id"]: candidate["pareto_front"] for candidate in first["candidates"]},
+            independently_ranked,
+        )
+        independently_ranked_fractional_scores = {
+            candidate["candidate_id"]: candidate["fractional_rank_score"]
+            for candidate in independent_quality["candidates"]
+        }
+        for candidate in first["candidates"]:
+            self.assertAlmostEqual(
+                candidate["fractional_rank_score"],
+                independently_ranked_fractional_scores[candidate["candidate_id"]],
+            )
+        expected_order = sorted(first["candidates"], key=lambda candidate: (
+            candidate["hard_violation_count"],
+            candidate["pareto_front"],
+            candidate["fractional_rank_score"],
+            _scalar_score(candidate["objectives"], config),
+            candidate["candidate_id"],
+        ))
+        self.assertEqual(
+            [candidate["candidate_id"] for candidate in first["candidates"]],
+            [candidate["candidate_id"] for candidate in expected_order],
+        )
+        self.assertEqual(
+            [candidate["candidate_id"] for candidate in first["candidates"]],
+            [candidate["candidate_id"] for candidate in independent_quality["candidates"]],
+        )
+        self.assertTrue(all(candidate["algorithm"] == "constructive-grid+simulated-annealing-v10"
                             for candidate in first["candidates"]))
-        self.assertEqual(first["engine_version"], "0.3.20")
-        self.assertIn("edge_access_cost", first["fitness_order"][1])
+        self.assertEqual(first["engine_version"], "0.3.26")
+        self.assertEqual(first["search_archive"]["capacity_per_seed"], 16)
+        self.assertTrue(all(
+            row["retained_count"] >= 1
+            for row in first["search_archive"]["seed_summaries"]
+        ))
+        self.assertTrue(all(
+            row["full_hard_status_consistent"]
+            for row in first["search_archive"]["seed_summaries"]
+        ))
+        self.assertIn("Pareto front ascending", first["fitness_order"][1])
+        self.assertIn("fractional rank", first["fitness_order"][2])
+        self.assertIn("edge_access_cost", first["fitness_order"][3])
         self.assertEqual(
             first["optimizer_weights"]["differential_pair"],
             config.differential_pair_weight,
@@ -536,6 +722,137 @@ class PlacementEngineTests(unittest.TestCase):
         self.assertTrue(all(candidate["hard_violation_count"] == 0 for candidate in first["candidates"]))
         self.assertTrue(any(candidate["poses"] != first["candidates"][0]["poses"]
                             for candidate in first["candidates"][1:]))
+
+    def test_incremental_cluster_cost_uses_connectivity_weights(self):
+        candidate = Pose(0, 0, 0, "top")
+        placed = {
+            "near": Pose(1, 0, 0, "top"),
+            "far": Pose(100, 0, 0, "top"),
+        }
+
+        weighted_cost = _incremental_cluster_cost(
+            "candidate", candidate, placed, {"near": 9.0, "far": 1.0}
+        )
+
+        self.assertAlmostEqual(weighted_cost, 10.9)
+        self.assertNotEqual(weighted_cost, _incremental_cluster_cost(
+            "candidate", candidate, placed, {"near": 1.0, "far": 9.0}
+        ))
+
+    def test_incremental_cluster_cost_falls_back_to_equal_weights_when_all_weights_are_nonpositive(self):
+        candidate = Pose(0, 0, 0, "top")
+        placed = {
+            "near": Pose(1, 0, 0, "top"),
+            "far": Pose(100, 0, 0, "top"),
+        }
+
+        zero_weight_cost = _incremental_cluster_cost(
+            "candidate", candidate, placed, {"near": 0.0, "far": 0.0}
+        )
+        negative_weight_cost = _incremental_cluster_cost(
+            "candidate", candidate, placed, {"near": -9.0, "far": -1.0}
+        )
+
+        self.assertEqual(zero_weight_cost, 50.5)
+        self.assertEqual(negative_weight_cost, zero_weight_cost)
+
+    def test_incremental_cluster_cost_clamps_negative_weights_when_positive_weight_exists(self):
+        candidate = Pose(0, 0, 0, "top")
+        placed = {
+            "near": Pose(1, 0, 0, "top"),
+            "far": Pose(100, 0, 0, "top"),
+        }
+
+        cost = _incremental_cluster_cost(
+            "candidate", candidate, placed, {"near": 4.0, "far": -3.0}
+        )
+
+        self.assertEqual(cost, 1.0)
+
+    def test_edge_access_cost_matches_rectangle_distance(self):
+        problem = test_problem()
+        pose = Pose(3.0, 7.0, 0, "top")
+
+        self.assertAlmostEqual(_edge_access_cost(problem, {"c-j1": pose}), 3.0)
+
+    def test_edge_access_cost_uses_concave_outline_segments(self):
+        problem = test_problem()
+        concave_outline = (
+            Point(0, 0),
+            Point(10, 0),
+            Point(10, 4),
+            Point(4, 4),
+            Point(4, 10),
+            Point(0, 10),
+        )
+        problem = replace(problem, board_outline=concave_outline)
+        pose = Pose(3.0, 8.0, 0, "top")
+
+        self.assertAlmostEqual(_edge_access_cost(problem, {"c-j1": pose}), 1.0)
+
+    def test_edge_access_cost_uses_slanted_outline_segments(self):
+        problem = test_problem()
+        triangle_outline = (
+            Point(0, 0),
+            Point(10, 0),
+            Point(5, 10),
+        )
+        problem = replace(problem, board_outline=triangle_outline)
+        pose = Pose(3.0, 4.0, 0, "top")
+
+        self.assertAlmostEqual(_edge_access_cost(problem, {"c-j1": pose}), math.sqrt(0.8))
+
+    def test_edge_access_cost_ignores_non_interface_component_poses(self):
+        problem = test_problem()
+        interface_pose = Pose(3.0, 7.0, 0, "top")
+        near_edge_non_interface = Pose(1.0, 1.0, 0, "top")
+        far_from_edge_non_interface = Pose(12.0, 9.0, 0, "top")
+
+        near_cost = _edge_access_cost(
+            problem,
+            {"c-j1": interface_pose, "c-u1": near_edge_non_interface},
+        )
+        far_cost = _edge_access_cost(
+            problem,
+            {"c-j1": interface_pose, "c-u1": far_from_edge_non_interface},
+        )
+
+        self.assertEqual(near_cost, far_cost)
+
+    def test_initial_edge_access_cost_only_affects_interface_candidates(self):
+        problem = test_problem()
+        shared = {
+            "candidate_count": 2,
+            "iterations_per_candidate": 1,
+            "random_seed": 13,
+            "grid_step_mm": 3.0,
+            "initial_grid_step_mm": 3.0,
+            "net_length_weight": 0.0,
+            "cluster_compactness_weight": 0.0,
+            "relation_weight": 0.0,
+        }
+        no_edge_weight = OptimizerConfig(**shared, edge_access_weight=0.0)
+        interface_edge_weight = OptimizerConfig(**shared, edge_access_weight=1.0)
+
+        with (
+            patch("tools.placement_engine._incremental_net_cost", return_value=0.0),
+            patch("tools.placement_engine._incremental_cluster_cost", return_value=0.0),
+            patch("tools.placement_engine._incremental_relation_cost", return_value=0.0),
+            patch("tools.placement_engine._single_pose_violations", return_value=[]),
+        ):
+            baseline, baseline_failure = _construct_initial(
+                problem, no_edge_weight, no_edge_weight.random_seed, 0
+            )
+            candidate, candidate_failure = _construct_initial(
+                problem, interface_edge_weight, interface_edge_weight.random_seed, 0
+            )
+
+        self.assertIsNone(baseline_failure)
+        self.assertIsNone(candidate_failure)
+        self.assertIsNotNone(baseline)
+        self.assertIsNotNone(candidate)
+        for component_id in ("c-u1", "c-c1", "c-r1"):
+            self.assertEqual(baseline[component_id], candidate[component_id])
 
     def test_search_diagnostics_partition_proposals_without_changing_determinism(self):
         problem = test_problem()
@@ -698,7 +1015,7 @@ class PlacementEngineTests(unittest.TestCase):
         digest = hashlib.sha256(
             json.dumps(result, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
-        self.assertEqual(digest, "5bfbb2c05d428531ced326c980a9afc412bf960de83d6cb02c89a22d7c9f72cc")
+        self.assertEqual(digest, "1c28b53ebe4d7c38f5bf786077c0647c3b3c15d57939a16c5bf591da7c9dce39")
         self.assertTrue(all(
             candidate["search_diagnostics"]["coordinated_proposed_move_count"] == 0
             for candidate in result["candidates"]
@@ -1027,6 +1344,11 @@ class PlacementEngineTests(unittest.TestCase):
         self.assertEqual(result["feasible_candidate_count"], 0)
         candidate = result["candidates"][0]
         self.assertFalse(candidate["feasible"])
+        self.assertEqual(candidate["hard_violation_count"], 2)
+        self.assertTrue(all(
+            row["full_hard_status_consistent"]
+            for row in result["search_archive"]["seed_summaries"]
+        ))
         self.assertTrue(any(
             item["code"] in {"unknown_hard_constraint", "unverified_hard_rules"}
             for item in candidate["violations"]

@@ -72,10 +72,26 @@ def _native_pad_geometry(pad, *, scale_x: float, scale_y: float) -> dict[str, An
 
 
 def _bind_native_pad_geometry(
-    source_pads: list[dict[str, Any]], native_pads: Any, *, component_reference: str,
+    source_pads: list[dict[str, Any]],
+    native_pads: Any,
+    *,
+    component_reference: str,
+    component_x: float,
+    component_y: float,
+    component_rotation: float,
+    component_layer: int,
+    scale_x: float,
+    scale_y: float,
 ) -> None:
     if not isinstance(native_pads, list) or len(native_pads) != len(source_pads):
         raise ValueError(f"Native physical Pad inventory is incomplete for {component_reference}.")
+    if (not math.isclose(component_rotation, 0, rel_tol=0, abs_tol=1e-6)
+            or component_layer != 1
+            or not math.isclose(abs(scale_x), MIL_PER_MM, rel_tol=1e-6)
+            or not math.isclose(abs(scale_y), MIL_PER_MM, rel_tol=1e-6)):
+        raise ValueError(
+            f"Native Pad-center crosswalk requires a zero-angle top-side target component and calibrated mm-to-mil scale for {component_reference}."
+        )
     native_by_number: dict[str | None, list[dict[str, Any]]] = {}
     native_ids: set[str] = set()
     for native in native_pads:
@@ -101,11 +117,23 @@ def _bind_native_pad_geometry(
         native_rows = native_by_number[number]
         unmatched = set(range(len(native_rows)))
         for source in source_rows:
-            matches = [index for index in unmatched
-                       if _pad_geometry_matches(source["geometry"], native_rows[index])]
+            local_x = _finite_number(source.get("local_x_mm"), "source Pad local X")
+            local_y = _finite_number(source.get("local_y_mm"), "source Pad local Y")
+            expected_x = component_x + local_x * scale_x
+            expected_y = component_y + local_y * scale_y
+            matches = [
+                index for index in unmatched
+                if _pad_geometry_matches(source["geometry"], native_rows[index])
+                and type(native_rows[index].get("x")) in {int, float}
+                and type(native_rows[index].get("y")) in {int, float}
+                and math.hypot(
+                    native_rows[index]["x"] - expected_x,
+                    native_rows[index]["y"] - expected_y,
+                ) <= 0.15
+            ]
             if len(matches) != 1:
                 raise ValueError(
-                    f"Source shape/size/hole/metallization does not uniquely match a native Pad for "
+                    f"Source shape/size/hole/metallization and local center do not uniquely match a native Pad for "
                     f"{component_reference}/{number}."
                 )
             native_index = matches[0]
@@ -524,20 +552,39 @@ def prepare_jlceda_placement_batches(
             raise ValueError(f"Component {reference} rotation is absent from the verified allowed set.")
         geometry = problem.geometries[component.geometry_id]
         expected_pad_positions = []
+        source_pad_bindings = []
         for pad in geometry.pads:
             world_center = transform_point(
                 Point(pad.local_x_mm, pad.local_y_mm), pose
             )
+            pad_geometry = _native_pad_geometry(pad, scale_x=scale_x, scale_y=scale_y)
             expected_pad_positions.append({
                 "source_pad_id": pad.primitive_id,
                 "number": pad.number,
                 "x": round(offset_x + world_center.x_mm * scale_x, 4),
                 "y": round(offset_y + world_center.y_mm * scale_y, 4),
-                "geometry": _native_pad_geometry(pad, scale_x=scale_x, scale_y=scale_y),
+                "geometry": pad_geometry,
+            })
+            source_pad_bindings.append({
+                "source_pad_id": pad.primitive_id,
+                "number": pad.number,
+                "local_x_mm": pad.local_x_mm,
+                "local_y_mm": pad.local_y_mm,
+                "geometry": pad_geometry,
             })
         _bind_native_pad_geometry(
-            expected_pad_positions, native.get("pads"), component_reference=reference
+            source_pad_bindings,
+            native.get("pads"),
+            component_reference=reference,
+            component_x=_finite_number(native.get("x"), f"{reference}.native_x"),
+            component_y=_finite_number(native.get("y"), f"{reference}.native_y"),
+            component_rotation=_finite_number(native.get("rotation"), f"{reference}.native_rotation"),
+            component_layer=native.get("layer"),
+            scale_x=scale_x,
+            scale_y=scale_y,
         )
+        for expected, binding in zip(expected_pad_positions, source_pad_bindings):
+            expected["native_pad_id"] = binding["native_pad_id"]
         operations.append({
             "kind": "place_on_layer",
             "component_id": native["id"],

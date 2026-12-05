@@ -1,11 +1,18 @@
 """Tests for reference-route comparison isolated from placement generation."""
 from __future__ import annotations
 
+import hashlib
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from tests.test_placement_engine import test_problem
+from tests.test_placement_cli import payload_from_problem
+from tools.placement_cli import read_problem, run
 from tools.placement_engine import Pose
-from tools.placement_reference_evaluator import evaluate_reference_route_metrics
+from tools.placement_reference_evaluator import evaluate_files, evaluate_reference_route_metrics
 
 
 def reference_schematic(problem, *, include_names=True):
@@ -52,6 +59,89 @@ def board_with_pad_net_names(problem, names_by_net):
 
 
 class PlacementReferenceEvaluatorTests(unittest.TestCase):
+    def test_evaluate_files_accepts_generated_candidate_and_rejects_forged_bindings(self):
+        with TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            problem_path = directory / "problem.json"
+            candidate_path = directory / "candidates.json"
+            schematic_path = directory / "reference.kicad_sch"
+            reference_board_path = directory / "reference.kicad_pcb"
+
+            schematic_path.write_bytes(b"reference schematic fixture")
+            reference_board_path.write_bytes(b"reference board fixture")
+            payload = payload_from_problem()
+            payload["source"]["board_id"] = hashlib.sha256(reference_board_path.read_bytes()).hexdigest()
+            payload["functional_analysis"] = {
+                "status": "derived",
+                "source_id": "reference-schematic-fixture",
+                "source_sha256": payload["source"]["sha256"],
+                "source_schematic_sha256": hashlib.sha256(schematic_path.read_bytes()).hexdigest(),
+                "component_roles": [
+                    {"reference": component["reference"], "roles": []}
+                    for component in payload["components"]
+                ],
+            }
+            problem_path.write_text(json.dumps(payload), encoding="utf-8")
+
+            generated_result = run(problem_path)
+            candidate_path.write_text(json.dumps(generated_result), encoding="utf-8")
+            problem, _config = read_problem(problem_path)
+            schematic = reference_schematic(problem)
+            names = {
+                "n-vcc": "SUPPLY",
+                "n-data": "DATA",
+                "n-gnd": "GND",
+                "n-conn": "CONN",
+            }
+            board_root = board_with_pad_net_names(problem, names)
+
+            with (
+                patch(
+                    "tools.placement_reference_evaluator.extract_kicad_schematic_connectivity",
+                    return_value=schematic,
+                ),
+                patch(
+                    "tools.placement_reference_evaluator.extract_kicad_footprint_geometry",
+                    return_value=[],
+                ),
+                patch(
+                    "tools.placement_reference_evaluator.compare_kicad_schematic_to_board",
+                    return_value={"status": "pass"},
+                ),
+                patch("tools.placement_reference_evaluator.read_sexpr", return_value=board_root),
+            ):
+                result = evaluate_files(
+                    problem_path=problem_path,
+                    candidate_path=candidate_path,
+                    schematic_path=schematic_path,
+                    reference_board_path=reference_board_path,
+                )
+                self.assertEqual(result["status"], "reference_routes_compared")
+                self.assertEqual(result["candidate_result"]["candidate_count"], 1)
+
+                mutations = (
+                    ("top-level source hash", "source_sha256", "forged-source-hash"),
+                    ("top-level problem identity", "problem_id", "forged-problem-id"),
+                    ("candidate row source hash", "row-source_sha256", "forged-source-hash"),
+                    ("candidate row problem identity", "row-problem_id", "forged-problem-id"),
+                    ("candidate digest", "row-candidate_id", "00000000000000000000"),
+                )
+                for label, field, value in mutations:
+                    with self.subTest(label=label):
+                        forged_result = json.loads(json.dumps(generated_result))
+                        if field.startswith("row-"):
+                            forged_result["candidates"][0][field[4:]] = value
+                        else:
+                            forged_result[field] = value
+                        candidate_path.write_text(json.dumps(forged_result), encoding="utf-8")
+                        with self.assertRaisesRegex(ValueError, "source hash|problem identity|metadata|Candidate ID"):
+                            evaluate_files(
+                                problem_path=problem_path,
+                                candidate_path=candidate_path,
+                                schematic_path=schematic_path,
+                                reference_board_path=reference_board_path,
+                            )
+
     def test_compares_hash_graph_net_hpwl_with_reference_track_lengths(self):
         problem = test_problem()
         schematic = reference_schematic(problem)

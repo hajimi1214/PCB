@@ -4867,6 +4867,7 @@ class DrawingService:
             footprint = component.get("footprint") if isinstance(component.get("footprint"), dict) else {}
             target_components.append({"id": component.get("id"), "designator": component.get("designator"),
                 "x": component.get("x"), "y": component.get("y"),
+                "rotation": component.get("rotation"), "layer": component.get("layer"),
                 "device_uuid": device.get("uuid"), "footprint_uuid": footprint.get("uuid"),
                 "footprint_library_uuid": footprint.get("libraryUuid"),
                 "pads": component.get("pads")})

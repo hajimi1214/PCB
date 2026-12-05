@@ -237,15 +237,15 @@ def compare_candidate_quality(
         item["optimizer_hard_violation_count"] = candidate.get("hard_violation_count")
         evaluated.append(item)
     _assign_pareto_fronts(evaluated)
+    _assign_fractional_rank_scores(evaluated)
     evaluated.sort(key=lambda item: (
         not item["feasible"],
         item["optimizer_hard_violation_count"]
         if isinstance(item["optimizer_hard_violation_count"], int)
         else math.inf,
         item["pareto_front"],
-        item["weighted_hpwl_mm"],
-        item["differential_pair_hpwl_imbalance_mm"],
-        item["functional_cluster_dispersion_mm"],
+        item["fractional_rank_score"],
+        _configured_scalar_score(item, config),
         str(item.get("candidate_id")),
     ))
     for rank, item in enumerate(evaluated, start=1):
@@ -257,15 +257,30 @@ def compare_candidate_quality(
         "pareto_optimal_candidate_count": sum(item["is_pareto_optimal"] for item in evaluated),
         "ranking_scope": (
             "Hard feasibility and violation count take priority. Candidates with equal hard status "
-            "are ranked by Pareto front across independently recomputed objectives, with weighted "
-            "HPWL as a stable ordering within each front."
+            "are ranked by Pareto front, then mean normalized fractional rank across all independently "
+            "recomputed objectives, then the configured weighted scalar score and candidate ID."
         ),
+        "fractional_rank_method": "mean_normalized_objective_rank_within_hard_status_and_pareto_front",
         "candidates": evaluated,
         "limitations": [
             "Relative ranking does not prove absolute layout quality or compare against a reference board.",
             "Candidates marked infeasible remain infeasible regardless of soft-objective order.",
         ],
     }
+
+
+def _configured_scalar_score(metrics: Mapping[str, Any], config: OptimizerConfig) -> float:
+    """Independently reproduce the optimizer's final scalar tie-breaker."""
+    return (
+        config.net_length_weight * metrics["weighted_hpwl_mm"]
+        + config.differential_pair_weight * metrics["differential_pair_hpwl_imbalance_mm"]
+        + config.cluster_compactness_weight * metrics["functional_cluster_dispersion_mm"]
+        + config.relation_weight * metrics["soft_relation_excess_distance_mm"]
+        + config.relation_weight * metrics["soft_side_mismatch_count"]
+        + config.congestion_weight * metrics["coarse_channel_congestion"]
+        + config.edge_access_weight * metrics["edge_access_cost"]
+        + 0.03 * metrics["occupied_area_ratio"]
+    )
 
 
 def _assign_pareto_fronts(candidates: list[dict[str, Any]]) -> None:
@@ -295,6 +310,47 @@ def _assign_pareto_fronts(candidates: list[dict[str, Any]]) -> None:
                 candidates[candidate_index]["is_pareto_optimal"] = front == 1
             remaining.difference_update(nondominated)
             front += 1
+
+
+def _assign_fractional_rank_scores(candidates: list[dict[str, Any]]) -> None:
+    """Assign scale-free mean objective ranks within identical hard and Pareto status."""
+    groups: dict[tuple[bool, int | None, int], list[dict[str, Any]]] = {}
+    for candidate in candidates:
+        hard_count = candidate.get("optimizer_hard_violation_count")
+        group_key = (
+            candidate["feasible"],
+            hard_count if isinstance(hard_count, int) and not isinstance(hard_count, bool) else None,
+            candidate["pareto_front"],
+        )
+        groups.setdefault(group_key, []).append(candidate)
+
+    for group in groups.values():
+        candidate_count = len(group)
+        rank_totals = {id(candidate): 0.0 for candidate in group}
+        for objective_key in _QUALITY_OBJECTIVES:
+            ordered = sorted(
+                group,
+                key=lambda candidate: (
+                    candidate[objective_key],
+                    str(candidate.get("candidate_id")),
+                ),
+            )
+            first = 0
+            while first < candidate_count:
+                value = ordered[first][objective_key]
+                end = first + 1
+                while end < candidate_count and abs(ordered[end][objective_key] - value) <= 1e-12:
+                    end += 1
+                normalized_rank = (
+                    ((first + 1 + end) / 2 - 1) / (candidate_count - 1)
+                    if candidate_count > 1
+                    else 0.0
+                )
+                for candidate in ordered[first:end]:
+                    rank_totals[id(candidate)] += normalized_rank
+                first = end
+        for candidate in group:
+            candidate["fractional_rank_score"] = rank_totals[id(candidate)] / len(_QUALITY_OBJECTIVES)
 
 
 def _dominates(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:

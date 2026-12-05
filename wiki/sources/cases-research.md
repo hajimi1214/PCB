@@ -447,3 +447,7 @@ README 指向 LCSC/EasyEDA 上的 USB-C 和 SIM 3D 模型，这些模型未包�
 - [多层参考与回流](../concepts/stackup-and-return.md)
 - [单位与几何](../concepts/units-and-geometry.md)
 - [验证与制造](../concepts/verification.md)
+
+## SparkFun MicroMod RP2040
+
+官方 EAGLE 源归档声明四层并包含原理图、PCB 和 M.2 卡边连接器。尺寸图给出 22 × 22 mm 的模组边界。该来源适合作为四层、卡边机械接口和 EAGLE Pad/Net 解析补充案例。独立连接声明比较仍因未声明 NC 和少量未映射物理 Pad 而不通过，封装 courtyard 也未完整验证。该案例没有 carrier/外壳、订单压合、阻抗测试、热或 PI 验收证据，因此不能直接替换当前 RP2040 Minimal G1 输入。来源见 [研究正文](../../research/cases/findings.md#sparkfun-micromod-rp2040-四层机械接口补充挑战--2026-12-04)。

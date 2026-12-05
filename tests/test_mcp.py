@@ -823,7 +823,7 @@ class MpcServerTests(unittest.TestCase):
         self.assertEqual(
             pcb_mcp.MAX_PLACEMENT_ITERATION_WORK_PER_OPTIMIZER_PASS
             * pcb_mcp.OPTIMIZER_PIPELINE_PASS_COUNT,
-            7_400_000,
+            10_400_000,
         )
 
     def test_placement_tool_rejects_path_escape_and_pose_override(self):
