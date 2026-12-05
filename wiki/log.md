@@ -479,3 +479,7 @@ The source provenance verifier now reports an additive rule-coverage matrix. It 
 ## [2026-12-05] G1 experiment | v0.3.26 per-seed Pareto archive
 
 完成两个来源认证的8×400同输入seed块，并以相同seed的v0.3.24结果做后生成参考比较。两个块合计仅5/16组姿态改变；聚合候选HPWL/参考走线长度比1组改善、3组变差、12组不变，平均变化+0.000589。结果不支持参数晋升，仍为`recorded_no_promotion`。16个新候选都通过建模几何与完整硬状态复算，但全局硬可行数仍为0。参考走线只作生成后的几何比较，不证明可布通。
+
+## [2026-12-05] G1 audit | existing live Pad frame and crosswalk
+
+只读复核当前目标的G0 Pad读回及旧几何回执。J1同号 Pad中心只能形成部分候选配对，两个源custom Pad仍无被接受的Pro形状/所有权映射。电气连接器Pad几何不能代替有外部装配语义的机械基准。此前J1 fit与方向回执绑定其他project，排除在当前目标验收之外。没有新EDA动作或设计写入，global frame与通用Pin-to-Pad映射仍unknown。
