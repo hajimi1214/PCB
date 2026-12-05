@@ -81,6 +81,25 @@ class PlacementProvenanceTests(unittest.TestCase):
         self.assertEqual(coverage["board_rule_count"], 19)
         self.assertEqual(coverage["board_rules_modeled_in_placement"], 3)
         self.assertEqual(coverage["board_rules_observed_but_not_mapped"], 16)
+        self.assertTrue(coverage["source_values_authenticated"])
+        self.assertEqual(coverage["board_rules_phase_dispositioned"], 17)
+        self.assertEqual(coverage["board_rules_phase_disposition_unresolved"], 2)
+        self.assertEqual(len(coverage["board_rules"]), 19)
+        self.assertTrue(all(
+            row["source_locator"] == f"board.design_settings.rules.{row['name']}"
+            and row["phase_disposition"]
+            and row["placement_predicate_status"]
+            and row["deferred_gate"]
+            and row["rationale"]
+            and row["semantic_status"] in {"reviewed", "unresolved"}
+            for row in coverage["board_rules"]
+        ))
+        unresolved_names = {
+            row["name"] for row in coverage["board_rules"]
+            if row["semantic_status"] == "unresolved"
+        }
+        self.assertEqual(unresolved_names, {"min_groove_width", "solder_mask_to_copper_clearance"})
+        self.assertEqual(coverage["board_rules_by_phase_disposition"]["placement_hard_predicate_with_route_drc_residual"], 3)
         self.assertEqual(coverage["net_class_count"], 2)
         self.assertEqual(coverage["netclass_pattern_count"], 52)
         self.assertEqual(coverage["usb_diff_netclass_pattern_count"], 2)

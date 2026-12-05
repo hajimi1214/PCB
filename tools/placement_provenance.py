@@ -49,6 +49,97 @@ CONNECTIVITY_RECEIPT_SHA256 = "280ae693e204529d0f97cf48dce74e53a875403628e9b7541
 
 PROJECT_BASENAME = "RPI-RP2040-MINIMAL_R3-S1"
 ZIP_ROOT = "RPI-RP2040-MINIMAL_R3-S1_public"
+KICAD_RULES_REFERENCE = "https://docs.kicad.org/9.0/en/pcbnew/pcbnew.html#board-setup-constraints"
+_BOARD_RULE_PHASE_DISPOSITIONS: dict[str, tuple[str, str, str, str, str]] = {
+    "max_error": (
+        "geometry_approximation_tolerance", "not_a_design_limit",
+        "check parser arc approximation precision", "Arc approximation tolerance, not clearance or feature size.", "reviewed",
+    ),
+    "min_clearance": (
+        "placement_class_floor_and_routing_drc", "modeled_via_netclass_floor",
+        "route DRC for track, via, zone, and other copper pairs",
+        "Global value is zero. Source netclass floor is 0.15 mm and feeds placement Pad-Pad clearance.", "reviewed",
+    ),
+    "min_connection": (
+        "zero_value_no_additional_layout_predicate", "not_applicable_to_pose",
+        "routing DRC for copper connection neck-down width", "Zero adds no positive minimum neck width.", "reviewed",
+    ),
+    "min_copper_edge_clearance": (
+        "placement_hard_predicate_with_route_drc_residual", "modeled_for_pad_copper_and_outline",
+        "route DRC for tracks, vias, and zones against board edge",
+        "Placement checks source Pad copper envelopes against the source board outline.", "reviewed",
+    ),
+    "min_groove_width": (
+        "unresolved_schema_semantics", "unresolved",
+        "identify the constrained groove object and checker", "The zero-valued field semantics were not established by the reviewed manual section.", "unresolved",
+    ),
+    "min_hole_clearance": (
+        "placement_hard_predicate_with_route_drc_residual", "modeled_for_drilled_pads_and_fixed_holes",
+        "route DRC for drilled vias and routed copper near holes",
+        "Placement checks source drilled Pads and fixed mechanical holes; later route geometry needs DRC.", "reviewed",
+    ),
+    "min_hole_to_hole": (
+        "placement_hard_predicate_with_route_drc_residual", "modeled_for_drilled_pads_and_fixed_holes",
+        "route DRC for vias added after placement", "Placement checks source drilled Pads and fixed holes; future via geometry is deferred.", "reviewed",
+    ),
+    "min_microvia_diameter": (
+        "conditional_microvia_routing_drc", "not_applicable_without_via_geometry",
+        "if microvias are routed, check stackup and fabrication applicability",
+        "Microvia geometry is not present in the placement model.", "reviewed",
+    ),
+    "min_microvia_drill": (
+        "conditional_microvia_routing_drc", "not_applicable_without_via_geometry",
+        "if microvias are routed, check stackup and fabrication applicability",
+        "Microvia geometry is not present in the placement model.", "reviewed",
+    ),
+    "min_resolved_spokes": (
+        "post_pour_drc", "not_applicable_before_copper_fill",
+        "after refill, check thermal spoke count with native DRC",
+        "Spoke count depends on filled copper zones and pad connection style.", "reviewed",
+    ),
+    "min_silk_clearance": (
+        "zero_value_no_positive_silkscreen_spacing_floor", "not_a_pose_predicate",
+        "manufacturing DRC and separate silkscreen readability review",
+        "Zero adds no positive silk-spacing floor; readability and clipping remain separate checks.", "reviewed",
+    ),
+    "min_text_height": (
+        "post_placement_text_drc_and_dfm", "not_applicable_without_text_geometry",
+        "before fabrication, check text and silkscreen height", "Text geometry is absent from the component-pose model.", "reviewed",
+    ),
+    "min_text_thickness": (
+        "post_placement_text_drc_and_dfm", "not_applicable_without_text_geometry",
+        "before fabrication, check text stroke thickness", "Text geometry is absent from the component-pose model.", "reviewed",
+    ),
+    "min_through_hole_diameter": (
+        "placement_hard_predicate_for_plated_mechanical_drills", "modeled_for_source_plated_through_hole_pads",
+        "native DRC for drilled vias and manufacturing drill classes",
+        "Placement checks source plated through-hole Pads; NPTH and microvia applicability differ.", "reviewed",
+    ),
+    "min_track_width": (
+        "routing_drc", "not_applicable_without_track_geometry",
+        "route DRC for every generated track", "Track width is a routing geometry rule, not a component-pose predicate.", "reviewed",
+    ),
+    "min_via_annular_width": (
+        "conditional_standard_via_routing_drc", "not_applicable_without_via_geometry",
+        "if standard vias are routed, check annular ring with DRC and fabrication rules",
+        "Via copper geometry is absent from the placement model.", "reviewed",
+    ),
+    "min_via_diameter": (
+        "conditional_standard_via_routing_drc", "not_applicable_without_via_geometry",
+        "if standard vias are routed, check diameter with DRC and fabrication rules",
+        "Via geometry is absent from the placement model.", "reviewed",
+    ),
+    "solder_mask_to_copper_clearance": (
+        "post_placement_dfm_semantics_unresolved", "unresolved",
+        "resolve exact schema meaning and sign convention before DFM sign-off",
+        "Placement has no solder-mask geometry and the reviewed manual did not establish this field's precise semantics.", "unresolved",
+    ),
+    "use_height_for_length_calcs": (
+        "routing_length_tuning_configuration", "not_a_pose_predicate",
+        "bind actual stackup height before route-length tuning",
+        "This setting affects length tuning; target stackup remains unknown.", "reviewed",
+    ),
+}
 ZIP_MEMBERS = {
     f"{ZIP_ROOT}/LICENSE.txt": "b01f852b57e955edeb4001c02fb3a204bd7309a19d8185a6312598f977d656cc",
     f"{ZIP_ROOT}/{PROJECT_BASENAME}.kicad_pcb": "f6c8e633a567ca884b269dc7ec934bebbce28534d0fdb84623a007840a01a471",
@@ -874,6 +965,27 @@ def _summarize_source_rule_coverage(
                 "predicate_scope": None,
             })
 
+        disposition = _BOARD_RULE_PHASE_DISPOSITIONS.get(name, (
+            "unclassified_source_rule_pending_review",
+            "unresolved",
+            "review source semantics and assign a phase-specific check",
+            "No reviewed disposition exists for this source field.",
+            "unresolved",
+        ))
+        rule_rows[-1].update({
+            "source_locator": f"board.design_settings.rules.{name}",
+            "source_project_id": "case-rp2040-project",
+            "phase_disposition": disposition[0],
+            "placement_predicate_status": disposition[1],
+            "deferred_gate": disposition[2],
+            "rationale": disposition[3],
+            "semantic_status": disposition[4],
+            "semantics_reference": {
+                "url": KICAD_RULES_REFERENCE,
+                "locator": "KiCad 9 Reference Manual, Board Setup constraints",
+            },
+        })
+
     class_rows = []
     for row in source_classes:
         if not isinstance(row, Mapping) or not isinstance(row.get("name"), str):
@@ -898,10 +1010,24 @@ def _summarize_source_rule_coverage(
     normalized_clearance = constraints.get("minimum_different_net_pad_clearance_mm")
     minimum_class_clearance = min(class_clearances) if class_clearances else None
     netclass_clearance_matches = _numeric_equal(normalized_clearance, minimum_class_clearance)
+    minimum_clearance_row = next(
+        (row for row in rule_rows if row["name"] == "min_clearance"), None
+    )
+    if minimum_clearance_row is not None and not netclass_clearance_matches:
+        minimum_clearance_row["placement_predicate_status"] = "netclass_clearance_floor_mismatch"
+        minimum_clearance_row["semantic_status"] = "unresolved"
+
+    phase_counts: dict[str, int] = {}
+    for row in rule_rows:
+        phase = row["phase_disposition"]
+        phase_counts[phase] = phase_counts.get(phase, 0) + 1
+    dispositioned_count = sum(row["semantic_status"] == "reviewed" for row in rule_rows)
+    unresolved_disposition_count = len(rule_rows) - dispositioned_count
 
     return {
         "status": "partial",
         "source_sha256": parsed_rules.get("source_sha256"),
+        "source_values_authenticated": True,
         "board_rule_count": len(rule_rows),
         "board_rules_modeled_in_placement": sum(
             row["coverage_status"] == "modeled_source_value_matches" for row in rule_rows
@@ -910,6 +1036,9 @@ def _summarize_source_rule_coverage(
             row["coverage_status"] == "source_value_observed_not_mapped_to_placement_predicate"
             for row in rule_rows
         ),
+        "board_rules_phase_dispositioned": dispositioned_count,
+        "board_rules_phase_disposition_unresolved": unresolved_disposition_count,
+        "board_rules_by_phase_disposition": phase_counts,
         "board_rules": rule_rows,
         "net_class_count": len(class_rows),
         "net_classes": class_rows,
@@ -928,7 +1057,7 @@ def _summarize_source_rule_coverage(
             "limitation": "The placement input uses the most conservative class clearance floor. It does not model all KiCad selector or router predicates.",
         },
         "target_applicability": "unknown",
-        "limitation": "Source project values are authenticated. This inventory does not sign off a four-layer target, board-order rules, or predicates outside the placement model.",
+        "limitation": "Source values and phase dispositions are recorded separately from placement-predicate coverage. Unresolved field semantics, a four-layer target, board-order rules, and predicates outside placement remain unsigned.",
     }
 
 
