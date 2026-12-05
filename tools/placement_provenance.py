@@ -901,6 +901,29 @@ def _verify_problem_rules(
     _verify_amphenol_edge_anchor(problem, schematic, board_footprints)
 
 
+def _annotate_source_rule_phase(row: dict[str, Any], name: str) -> None:
+    disposition = _BOARD_RULE_PHASE_DISPOSITIONS.get(name, (
+        "unclassified_source_rule_pending_review",
+        "unresolved",
+        "review source semantics and assign a phase-specific check",
+        "No reviewed disposition exists for this source field.",
+        "unresolved",
+    ))
+    row.update({
+        "source_locator": f"board.design_settings.rules.{name}",
+        "source_project_id": "case-rp2040-project",
+        "phase_disposition": disposition[0],
+        "placement_predicate_status": disposition[1],
+        "deferred_gate": disposition[2],
+        "rationale": disposition[3],
+        "semantic_status": disposition[4],
+        "semantics_reference": {
+            "url": KICAD_RULES_REFERENCE,
+            "locator": "KiCad 9 Reference Manual, Board Setup constraints",
+        },
+    })
+
+
 def _summarize_source_rule_coverage(
     project_path: Path,
     problem: Mapping[str, Any],
@@ -941,6 +964,7 @@ def _summarize_source_rule_coverage(
                     "coverage_status": "source_value_observed_not_mapped_to_placement_predicate",
                     "predicate_scope": None,
                 })
+                _annotate_source_rule_phase(rule_rows[-1], name)
                 continue
             rule_rows.append({
                 "name": name,
@@ -965,26 +989,7 @@ def _summarize_source_rule_coverage(
                 "predicate_scope": None,
             })
 
-        disposition = _BOARD_RULE_PHASE_DISPOSITIONS.get(name, (
-            "unclassified_source_rule_pending_review",
-            "unresolved",
-            "review source semantics and assign a phase-specific check",
-            "No reviewed disposition exists for this source field.",
-            "unresolved",
-        ))
-        rule_rows[-1].update({
-            "source_locator": f"board.design_settings.rules.{name}",
-            "source_project_id": "case-rp2040-project",
-            "phase_disposition": disposition[0],
-            "placement_predicate_status": disposition[1],
-            "deferred_gate": disposition[2],
-            "rationale": disposition[3],
-            "semantic_status": disposition[4],
-            "semantics_reference": {
-                "url": KICAD_RULES_REFERENCE,
-                "locator": "KiCad 9 Reference Manual, Board Setup constraints",
-            },
-        })
+        _annotate_source_rule_phase(rule_rows[-1], name)
 
     class_rows = []
     for row in source_classes:
