@@ -6,6 +6,8 @@ G1 自主布局引擎仍未通过。MH1–MH4 由来源姿态锁定并与 NPTH P
 
 来源规则阶段审计已给19项 `.kicad_pro` 字段增加逐项处置，4项为布局谓词、9项留给布线/铺铜/DFM，6项为零值或配置项。17项语义经审阅，`min_groove_width` 与 `solder_mask_to_copper_clearance` 仍unknown。source coverage仍partial，硬规则仍未签核，目标适用性unknown。三组目标硬约束继续阻止全局晋升。
 
+第二个同输入8×400 seed块完成，4/8姿态变化，参考线长比1组改善、2组变差、5组不变。两块合计16组中5组姿态变化，参考比率1组改善、3组变差、12组不变，均值增加0.000589。两次均零全局硬可行，档案参数不晋升。完整 Python 621项通过、1项环境跳过，JavaScript 154项通过，168个来源哈希通过，仓库链接/索引错误0。
+
 Pro 4.1.100 半离线测试副本的独立重开实例级比较通过，34 器件、202 SCH pin、219 Pad、1 NC。最新严格 G0 复合比较仍因 Device API 0/19 而失败，34 组 Device/Footprint API 检查未解析，网络与原生网表/物理 Pad 声明差异为零。通过项目库 `project` 选择器只读捕获 19/19 个精确 Device 包，Device→Symbol/Footprint UUID 关联均与目标匹配，但包中没有 Device 级 Pin-to-Pad 表，通用映射仍 unknown。回执和包哈希清单在 ignored `local/g0/runs/458c416521d0434087b4c35e19f39a29/` 与 `local/eda-snapshots/`。
 
 来源规则覆盖已把 `min_through_hole_diameter=0.25 mm` 加入布局硬谓词，19 个 KiCad 板规则字段中现有 4 项映射、15 项未映射。91 个带钻孔的 Pad 的最小 PTH drill 为 0.25 mm。新鲜 8×400 候选实验 8 个均通过独立建模几何检查，零全局可行候选，来源硬规则仍未签核、3 组目标硬约束仍 unknown；未调用 EDA，状态为 recorded_no_promotion。新输入 SHA-256 `8d6bcd7f1d3c9bbf72ee272fa24f430ddd5ad79bee017df621e1321cda564bf8`。新 MCP 安装清单含只读安装孔捕获入口，当前宿主工具清单仍需 reload。详见 [G1 布局引擎进展](../docs/g1-placement-engine.md)。

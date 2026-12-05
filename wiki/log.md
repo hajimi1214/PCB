@@ -475,3 +475,7 @@ The source provenance verifier now reports an additive rule-coverage matrix. It 
 ## [2026-12-05] ingest | KiCad 9 board-rule phase disposition
 
 保存官方 KiCad 9.0 PCB Editor Reference Manual 快照和哈希，核实 minimum track width、resolved spokes、arc approximation error 与 stackup-aware length tuning 的阶段语义。为 RP2040 挑战的19个源规则添加逐字段处置，区分当前放置谓词、路由/铺铜/DFM 后续检查、零值/配置项及2项未解 schema 语义。保持 source coverage `partial`、`source_hard_rules_verified=false` 与 target applicability `unknown`。该阶段审计不签核实际四层订单、机壳、内层安装孔铜策略、热或PI门槛。
+
+## [2026-12-05] G1 experiment | v0.3.26 per-seed Pareto archive
+
+完成两个来源认证的8×400同输入seed块，并以相同seed的v0.3.24结果做后生成参考比较。两个块合计仅5/16组姿态改变；聚合候选HPWL/参考走线长度比1组改善、3组变差、12组不变，平均变化+0.000589。结果不支持参数晋升，仍为`recorded_no_promotion`。16个新候选都通过建模几何与完整硬状态复算，但全局硬可行数仍为0。参考走线只作生成后的几何比较，不证明可布通。
