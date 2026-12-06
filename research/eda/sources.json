@@ -1315,5 +1315,89 @@
         "short_quote": "easyeda-pro open --path supports .eprj/.eprj2/.eprj3/.elib"
       }
     ]
+  },
+  {
+    "id": "eda-ai-cli-guide-2026-12-06",
+    "title": "官方 AI 客户端 CLI 指南（2026-12-06 快照）",
+    "url": "https://prodocs.lceda.cn/docs/cli-for-ai.md",
+    "local_path": "research/eda/snapshots/eda-ai-cli-docs-2026-12-06-124857Z-e3d782ef.md",
+    "sha256": "44ca79d1ea597812cec6d2ec8b2a19c15225d793a6b4a696e26f39d1008e1a83",
+    "retrieved_at": "2026-12-06T12:48:58.132505+00:00",
+    "authority": "嘉立创 EDA Pro 官方 AI CLI 指南，一手产品工作流文档；HTTP 200，Last-Modified 为 2026-12-04T18:03:30Z",
+    "license_or_terms": "官方公开文档；未见开放再分发许可。完整快照仅本地研究，tracked 文件仅记录原创摘要和定位。",
+    "claims": [
+      "指南明确可能落后于已安装客户端，命令、API 签名和文件字段应以本机 CLI --help 与 doc 命令输出为准。",
+      "指南推荐对本地文件夹工程使用 schematic Source API，并说明写入后数据刷新异步；持久化、画布一致性、工程树和文档页签分别使用不同 readiness barrier。",
+      "Source 类列出了原理图组件、导线、属性、引脚和文档方法；指南称 PCB 与 DMT Source 类目前在 doc api 中没有可调用签名，应先向当前安装客户端查证。",
+      "invoke 的调用超时只停止 CLI 等待，不会中断编辑器中正在运行的代码，迟到结果会被丢弃；提高 timeout 或重试写操作前必须先查状态，避免重复写入。",
+      "文档说明 invoke 须检查外层 ok 与 value 的业务结果；仅外层 ok=true 不是设计成功证据。"
+    ],
+    "limitations": [
+      "本次为在线文档快照与静态阅读，不证明当前用户已安装版本提供每项 Source API，也不证明网页示例的签名和行为与 4.1.126 完全相同。",
+      "该指南描述的 invoke 可访问本机文件及系统接口；设计写操作仍须受项目既有固定 action、安全边界和会话身份规则约束。",
+      "指南中的会话关闭建议不能覆盖本项目保留用户原有会话的规则。"
+    ],
+    "evidence": [
+      {
+        "locator": "lines 1-18, 48-92",
+        "paraphrase": "文档版本可能滞后；推荐本地工程；介绍原理图 Source API、异步刷新与四种不同就绪屏障，并指出 PCB/DMT Source 签名尚未公开。"
+      },
+      {
+        "locator": "lines 94-109, 238-240, 492-501, 923-958, 1756-1768",
+        "paraphrase": "列出写入后的核验规则、invoke 外层/业务结果差别、命令行长度与超时边界、源码持久化及画布一致性等待和超时后的迟到执行语义。"
+      }
+    ]
+  },
+  {
+    "id": "eda-cn-pro-download-2026-12-06",
+    "title": "嘉立创 EDA 国内客户端下载页（2026-12-06 快照）",
+    "url": "https://lceda.cn/page/download",
+    "local_path": "research/eda/snapshots/eda-cn-download-2026-12-06-124857Z-e3d782ef.html",
+    "text_path": "research/eda/snapshots/eda-cn-download-2026-12-06-124857Z-e3d782ef.txt",
+    "sha256": "635df8f39c65608fcc1ff608e895e6182ee7804f422c31f639e699389736cebe",
+    "text_sha256": "ac6013183f074ca9687580dcf2ae919830ea49707a0cf405a4d1f3939592a530",
+    "retrieved_at": "2026-12-06T12:48:58.218983+00:00",
+    "authority": "嘉立创 EDA 国内官方客户端下载网页，一手产品发布信息；HTTP 200",
+    "license_or_terms": "官方公开网页；未见开放再分发许可。HTML 原件和派生纯文本仅本地研究。",
+    "claims": [
+      "页面在 Windows 10 及以上 x64 专业版下载项列出 lceda-pro-windows-x64-4.1.126.exe。",
+      "页面另列 Windows ARM64、Windows 7 x64、Linux 与 macOS 包；不同平台文件不可混作同一安装包。"
+    ],
+    "limitations": [
+      "下载页会动态变化；快照只证明抓取时页面所列版本和链接文本。",
+      "页面列表本身不证明安装包已下载、签名有效、安装成功或本机客户端已升级；这些事项须另以安装器与本机 CLI 证据核实。"
+    ],
+    "evidence": [
+      {
+        "locator": "提取文本第 42-53 行；原始 HTML 中 Windows x64 下载链接的 data-url",
+        "paraphrase": "嘉立创 EDA Pro Windows 10 及以上 x64 项列出 4.1.126 安装文件。"
+      }
+    ]
+  },
+  {
+    "id": "eda-cn-pro-release-record-2026-12-06",
+    "title": "嘉立创 EDA Pro 4.1.126 更新记录（2026-12-06 快照）",
+    "url": "https://pro.lceda.cn/page/update-record",
+    "local_path": "research/eda/snapshots/eda-cn-pro-update-record-2026-12-06-124857Z-e3d782ef.html",
+    "text_path": "research/eda/snapshots/eda-cn-pro-update-record-2026-12-06-124857Z-e3d782ef.txt",
+    "sha256": "764dd65aed8ccaf39835a9dcd889bd64069773d083119768057cc0638fd86575",
+    "text_sha256": "eb4ae2dd9dedd831af9f53ae57a836763e734c10c16244d369c6edd1557d65b7",
+    "retrieved_at": "2026-12-06T12:48:58.483613+00:00",
+    "authority": "嘉立创 EDA Pro 国内官方更新记录，一手版本发布信息；HTTP 200",
+    "license_or_terms": "官方公开网页；未见开放再分发许可。HTML 原件和派生纯文本仅本地研究。",
+    "claims": [
+      "官方更新记录将 Pro 4.1.126 的发布日期列为 2026-12-04。",
+      "记录该版修复原理图/PCB 交叉选择同步、PCB 3D 预览及布线行为等问题，并说明撤回若干 3D 预览接口。"
+    ],
+    "limitations": [
+      "更新记录只说明官方发布内容，不证明某台客户端已经安装或其运行时能力；仍需本机版本及 CLI 能力探测。",
+      "发布说明摘要不替代实际工程验证、板级 DRC、CAM 检查或功能测试。"
+    ],
+    "evidence": [
+      {
+        "locator": "提取文本第 210-232 行，版本标题及发布日期、版本变更摘要",
+        "paraphrase": "版本记录列出 V4.1.126、2026.12.04 及该版主要修复和接口撤回事项。"
+      }
+    ]
   }
 ]

@@ -722,3 +722,23 @@ EasyEDA 组织仓库 `kicad-to-easyeda-eprj3` 的固定 commit 为 `c9ee416a8cf5
 源码审查确认原理图解析 KiCad 内嵌符号库，PCB 解析每个封装实例并在 `.epcb2` 内嵌 Footprint/Device 记录与物理 Pad 的 `PAD_NET` 网络记录。Pad 网络记录携带 component、编号与生成的物理 Pad ID，允许同号 Pad 分别表达。Schematic 的 `FootprintName.uuid` 留空，SCH/PCB 侧生成的 Device/Footprint UUID 也彼此独立，因此仍要通过 Pro 原生读取器逐位号、pad、net 和物理封装比较来建立可用 crosswalk。PCB 输入会带入参考器件位置、走线、过孔和铜区，不能把这些源布局数据交给盲测布局优化器。
 
 README 将转换标注为 best-effort，并指出 3D 模型、完整网类语义、SPICE 和自定义规则不会迁移。内层铜层会按 KiCad 图层启用，但物理内层厚度使用模板值，再以 core 调整总板厚，不能签核实际层压结构或阻抗。一个仅含 KiCad 原理图的输入目录可生成没有 PCB 文档的 EPRJ3 候选，但空板创建和 Pro 库映射尚未验证。选定源码文件、归档 SHA-256、许可范围和逐文件哈希见 `research/eda/snapshots/kicad-to-easyeda-eprj3-c9ee416-2026-12-03-v2/source-manifest.json`。
+
+## 2026-12-06 官方 CLI 与版本来源更新
+
+### eda-ai-cli-guide-2026-12-06
+
+[官方 AI 客户端 CLI 指南](https://prodocs.lceda.cn/docs/cli-for-ai.md)
+
+指南说明文档可能滞后，命令和 API 能力以安装客户端 `--help`、`doc api` 和 `doc format` 为准。补充的原理图 Source 工作流区分四种 readiness barrier：Source 数据持久化、画布一致、项目树加载和文档页签就绪。各屏障只保证对应后置条件。指南称 PCB/DMT Source 类当前没有可调用签名列在 `doc api` 中，应向目标客户端查询。`invoke` 超时不会打断编辑器里的执行；外层 `ok:true` 也只代表代码执行，还需检查 `value` 和实际写入/读回状态。具体日期、快照哈希、限制和章节定位见[来源清单](../../research/eda/sources.json)；该在线指南不是 Pro 4.1.126 的运行时实测。
+
+### eda-cn-pro-download-2026-12-06
+
+[嘉立创 EDA 国内客户端下载页](https://lceda.cn/page/download)
+
+2026-12-06 页面列出 Windows 10 及以上 x64 专业版文件 `lceda-pro-windows-x64-4.1.126.exe`，另有不同系统与架构的包。该记录证明抓取时页面列出的版本，不证明安装包签名、安装成功或本机版本。
+
+### eda-cn-pro-release-record-2026-12-06
+
+[嘉立创 EDA Pro 更新记录](https://pro.lceda.cn/page/update-record)
+
+官方记录列出 **V4.1.126，发布日期 2026-12-04**，变更摘要涉及原理图同步、PCB/3D 预览及格式转换修复，并撤回若干 3D 预览接口。安装状态和运行时能力仍须以本机 CLI 版本及查询结果确认。以上官方网页均保存了不可覆盖的 2026-12-06 原始快照；SHA-256、许可说明与证据定位见 [sources.json](../../research/eda/sources.json)。
