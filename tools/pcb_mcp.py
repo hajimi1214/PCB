@@ -2144,11 +2144,35 @@ class PcbMcpServer:
         if pcb_net_value.get("kind")!="pcb":raise ToolError("G0 PCB netlist receipt returned the wrong document kind.")
         pcb_net_receipt=self._save_g0_netlist(run_dir,"pcb-native-netlist",pcb_net_value,pcb_net_result)
         unique_pairs=[]
+        pair_namespaces={}
         for component in model.get("components",[]):
             device=component.get("device") or {};footprint=component.get("footprint") or {}
             device_uuid=device.get("uuid");device_uuid=device_uuid.get("uuid") if isinstance(device_uuid,dict) else device_uuid
             footprint_uuid=footprint.get("uuid") if isinstance(footprint,dict) else None
             pair={"device_uuid":device_uuid,"footprint_uuid":footprint_uuid}
+            for kind,metadata in (("device",device),("footprint",footprint)):
+                if isinstance(metadata,dict) and metadata.get("libraryUuid") is not None:
+                    pair[kind+"_library_uuid"]=metadata["libraryUuid"]
+            if device_uuid and footprint_uuid:
+                identity=(device_uuid,footprint_uuid)
+                namespace=(pair.get("device_library_uuid"),pair.get("footprint_library_uuid"))
+                if identity in pair_namespaces and pair_namespaces[identity]!=namespace:
+                    receipt={"format":"PCB G0 live capture receipt v1","run_id":run_id,"status":"incomplete",
+                        "failed_stage":"normalize_library_namespaces","session_id":session,
+                        "project_uuid":project,"board_name":board,"pcb_uuid":pcb,
+                        "schematic_uuid":schematic,"page_uuid":page,"stages":stages,
+                        "failure":{"status":"rejected","code":"conflicting_library_namespaces",
+                            "reason":"G0 comparison cannot combine the same Device/Footprint UUIDs from conflicting library namespaces.",
+                            "device_uuid":device_uuid,"footprint_uuid":footprint_uuid,
+                            "first_namespace":dict(zip(("device_library_uuid","footprint_library_uuid"),pair_namespaces[identity])),
+                            "conflicting_namespace":dict(zip(("device_library_uuid","footprint_library_uuid"),namespace))},
+                        "artifacts":{"pcb_model":model_receipt,"pcb_native_netlist":pcb_net_receipt},
+                        "library_query_dispatched":False,"comparison_performed":False}
+                    receipt_info=self._write_g0_receipt(run_dir,receipt)
+                    return {"status":"incomplete","run_id":run_id,"failed_stage":"normalize_library_namespaces",
+                        "receipt_path":(run_dir/"receipt.json").relative_to(self.root).as_posix(),
+                        "receipt":receipt_info}
+                pair_namespaces[identity]=namespace
             if device_uuid and footprint_uuid and pair not in unique_pairs:unique_pairs.append(pair)
         if unique_pairs:
             bindings_result,bindings_value=invoke("verify_exact_device_footprint_pairs","verify_component_library_bindings",

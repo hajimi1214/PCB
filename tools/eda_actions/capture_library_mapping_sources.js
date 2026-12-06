@@ -9,12 +9,15 @@ for(const [group,method] of [["dmt_Project","getCurrentProjectInfo"],["dmt_Selec
   ["lib_LibrariesList","getSystemLibraryUuid"]])
   if(!has(group,method))return fail("unsupported",`${group}.${method} is absent`);
 const uuid=value=>typeof value==="string"&&/^[0-9a-f]{8,64}$/i.test(value);
+const isLibraryKey=value=>value==="project"||uuid(value);
 if(!uuid(a.expected_project_uuid)||!uuid(a.expected_document_uuid)||a.expected_document_uuid!==a.pcb_uuid||
    !uuid(a.pcb_uuid)||!Array.isArray(a.pairs)||a.pairs.length<1||a.pairs.length>16)
   return fail("rejected","Exact project/PCB and 1..16 Device/Footprint/optional Symbol UUID pairs are required");
 for(const pair of a.pairs){
   if(!pair||!uuid(pair.device_uuid)||!uuid(pair.footprint_uuid)||
-     (pair.symbol_uuid!==undefined&&!uuid(pair.symbol_uuid)))
+     (pair.symbol_uuid!==undefined&&!uuid(pair.symbol_uuid))||
+     (pair.symbol_library_uuid!==undefined&&!isLibraryKey(pair.symbol_library_uuid))||
+     (pair.footprint_library_uuid!==undefined&&!isLibraryKey(pair.footprint_library_uuid)))
     return fail("rejected","A library source pair contains an invalid exact UUID");
 }
 const project=await api.dmt_Project.getCurrentProjectInfo();
@@ -28,12 +31,13 @@ if(!Array.isArray(boards)||boards.length>64||
   return fail("target_mismatch","The PCB is not uniquely associated with a Board");
 const projectLibrary=await api.lib_LibrariesList.getProjectLibraryUuid();
 const systemLibrary=await api.lib_LibrariesList.getSystemLibraryUuid();
-const projectLibraryUuid=uuid(projectLibrary)?projectLibrary:undefined;
-const systemLibraryUuid=uuid(systemLibrary)?systemLibrary:undefined;
+const projectLibraryUuid=isLibraryKey(projectLibrary)?projectLibrary:undefined;
+const systemLibraryUuid=isLibraryKey(systemLibrary)?systemLibrary:undefined;
 const readLibrarySource=async(kind,objectUuid,libraryUuid)=>{
   const group=kind==="symbol"?api.lib_Symbol:api.lib_Footprint;
   const fileMethod=kind==="symbol"?"getSymbolFileBySymbolUuid":"getFootprintFileByFootprintUuid";
   const libraryCandidates=[libraryUuid,projectLibraryUuid,systemLibraryUuid,undefined]
+    .filter(value=>value===undefined||isLibraryKey(value))
     .filter((value,index,values)=>index===values.findIndex(item=>item===value));
   const lookupAttempts=[];let source,matchedLibrary,parsedSource;
   for(const candidate of libraryCandidates){
@@ -51,7 +55,7 @@ const readLibrarySource=async(kind,objectUuid,libraryUuid)=>{
   if(!parsedSource){
     const geometryMethod="getGeometry";
     if(typeof group?.[geometryMethod]==="function"){
-      for(const candidate of libraryCandidates){
+      for(const candidate of libraryCandidates.filter(isLibraryKey)){
         let geometry;
         try{
           geometry=await group[geometryMethod](objectUuid,candidate);

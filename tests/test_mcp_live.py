@@ -300,6 +300,77 @@ class LiveMcpTests(unittest.TestCase):
             ["open_project_pcb","capture_pcb_live_model","capture_native_netlist","verify_component_library_bindings",
              "open_project_schematic_page","capture_schematic_live_pins","capture_native_netlist","open_project_pcb"])
 
+    def _capture_g0_until_library_query(self,components):
+        target={"session_id":"s","expected_project_uuid":"a"*32,"expected_document_uuid":"b"*16,
+            "pcb_uuid":"b"*16,"board_name":"Exact Board","schematic_uuid":"c"*16,"page_uuid":"d"*16}
+        model={"components":components,"pads":[]}
+        native_raw=json.dumps({"projectId":target["expected_project_uuid"],"components":{}}).encode()
+        def invoke(action,_session,_args,**_kwargs):
+            if action=="capture_pcb_live_model":
+                value={"ok":True,"snapshot":model,"snapshot_bytes":len(json.dumps(model))}
+            elif action=="capture_native_netlist":
+                value={"ok":True,"kind":"pcb","native_netlist":{"format":"JLCEDA",
+                    "bytes":len(native_raw),"sha256":hashlib.sha256(native_raw).hexdigest(),
+                    "bytes_base64":base64.b64encode(native_raw).decode()}}
+            elif action=="verify_component_library_bindings":
+                return {"status":"unavailable","value":{"ok":False,"reason":"Stop after exact pair request"}}
+            else:
+                value={"ok":True}
+            return {"status":"observed","value":value}
+        self.client.invoke_script.reset_mock()
+        self.client.invoke_script.side_effect=invoke
+        return self.call("pcb_eda_capture_g0",target)
+
+    def test_g0_capture_preserves_instance_library_owners_for_nested_device_id(self):
+        pair={"device_uuid":"e"*32,"footprint_uuid":"f"*32,
+            "device_library_uuid":"1"*32,"footprint_library_uuid":"2"*32}
+        component={"device":{"uuid":{"uuid":pair["device_uuid"],"name":"Exact Device"},
+            "libraryUuid":pair["device_library_uuid"]},
+            "footprint":{"uuid":pair["footprint_uuid"],"libraryUuid":pair["footprint_library_uuid"]}}
+        result=self._capture_g0_until_library_query([component,component])
+        self.assertEqual(result["status"],"incomplete")
+        self.assertEqual(result["failed_stage"],"verify_exact_device_footprint_pairs")
+        calls=[call for call in self.client.invoke_script.call_args_list
+               if call.args[0]=="verify_component_library_bindings"]
+        self.assertEqual(len(calls),1)
+        self.assertEqual(calls[0].args[2]["pairs"],[pair])
+        receipt=json.loads((self.root/result["receipt_path"]).read_text(encoding="utf-8"))
+        self.assertEqual(receipt["status"],"incomplete")
+
+    def test_g0_capture_refuses_to_merge_conflicting_library_namespaces(self):
+        first={"device":{"uuid":"e"*32,"libraryUuid":"1"*32},
+            "footprint":{"uuid":"f"*32,"libraryUuid":"2"*32}}
+        for kind in ("device","footprint"):
+            with self.subTest(kind=kind):
+                second=json.loads(json.dumps(first))
+                second[kind]["libraryUuid"]="3"*32
+                result=self._capture_g0_until_library_query([first,second])
+                self.assertEqual(result["status"],"incomplete")
+                self.assertEqual(result["failed_stage"],"normalize_library_namespaces")
+                raw=(self.root/result["receipt_path"]).read_bytes()
+                self.assertEqual(hashlib.sha256(raw).hexdigest(),result["receipt"]["sha256"])
+                self.assertEqual(len(raw),result["receipt"]["bytes"])
+                receipt=json.loads(raw)
+                self.assertEqual(receipt["status"],"incomplete")
+                self.assertEqual(receipt["failure"]["code"],"conflicting_library_namespaces")
+                self.assertEqual(receipt["failure"]["status"],"rejected")
+                self.assertEqual(receipt["failure"]["conflicting_namespace"][kind+"_library_uuid"],"3"*32)
+                for key,expected in (("session_id","s"),("project_uuid","a"*32),("pcb_uuid","b"*16),
+                                     ("board_name","Exact Board"),("schematic_uuid","c"*16),("page_uuid","d"*16)):
+                    self.assertEqual(receipt[key],expected)
+                self.assertFalse(receipt["library_query_dispatched"])
+                self.assertFalse(receipt["comparison_performed"])
+                self.assertNotIn("comparison_status",receipt)
+                self.assertEqual(set(receipt["artifacts"]),{"pcb_model","pcb_native_netlist"})
+                for artifact in receipt["artifacts"].values():
+                    artifact_raw=(self.root/artifact["path"]).read_bytes()
+                    self.assertEqual(len(artifact_raw),artifact["bytes"])
+                    self.assertEqual(hashlib.sha256(artifact_raw).hexdigest(),artifact["sha256"])
+                self.assertEqual([row["stage"] for row in receipt["stages"]],
+                    ["open_exact_pcb","capture_live_pcb_model","capture_pcb_native_netlist"])
+                self.assertEqual([call.args[0] for call in self.client.invoke_script.call_args_list],
+                    ["open_project_pcb","capture_pcb_live_model","capture_native_netlist"])
+
     def test_g0_capture_keeps_zero_component_target_evidence_and_compares_the_source(self):
         compare_directory=self.root/"tools";compare_directory.mkdir()
         (compare_directory/"schematic_pcb_compare.py").write_bytes(

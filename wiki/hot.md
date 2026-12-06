@@ -10,7 +10,9 @@ G1 尚未通过。引擎 v0.3.28 在 greedy 初始化时立即检查 hard-near/s
 
 ## Last ingest
 
-2026-12-06：合并后 Python 670项运行，669通过、1项环境跳过；JavaScript 154项全通过；168个来源哈希通过，仓库链接/索引错误0，测试期间代码哈希不变。回执在 local/g1-forward-pruning-20261206-r1/，独立实验在 local/board-challenges/analysis/g1-autonomous-init-audit-20261206-r1/。经已审查服务创建新隔离子副本并仅一次官方 headless 冷启动，连接已恢复；新登记与运行时 project 一致，source/layout 文档树和页关联核验通过，历史 project 身份保留为不同。源与副本启动及只读检查前后字节均未变，没有候选布局写入或会话关闭。详情见 [G1 报告](../docs/g1-placement-engine.md)。
+2026-12-06：库校验保留live外层namespace；显式hex owner必须在同一返回项与UUID同时匹配，association同样检查，project仅是selector。冲突namespace在查询前阻断并持久化incomplete回执。无显式owner的旧UUID-only兼容不等于owner认证。最终Python674项运行，673通过、1项环境跳过；JS177项全通过；168来源哈希通过，仓库错误0，代码哈希稳定。验证在ignored local/g1-library-namespace-20261206-r2/。
+
+已恢复连接的新隔离副本只重采一次严格G0：Device 0/19；Footprint UUID命中19/19，但owner和同次双匹配均0/19。比较fail，34个binding anomaly；其余声明差异为0，4个额外Pad均解释。全部10项身份/源码/焦点/manifest核验通过，6项artifact大小SHA读回通过。原件、源与副本及登记未变，会话保留、焦点恢复，没有几何/库/导入/保存/关闭。真实回执及精确hash见 [G1 报告](../docs/g1-placement-engine.md)。
 
 ## Active themes
 
@@ -22,7 +24,7 @@ G1 尚未通过。引擎 v0.3.28 在 greedy 初始化时立即检查 hard-near/s
 ## Open items
 
 - 完成来源规则适用性签核；补齐连接器/机壳访问、目标四层内层孔区、订单叠层、热与 PI 的工程输入。未知硬约束继续阻断。
-- 严格 Device API 仍为 0/19，通用 Pin-to-Pad、两个 custom Pad 映射及目标坐标方向未验证。当前四孔共线；须取得三个具名、非共线、绑定来源与实时目标的机械基准。
+- 严格Device与Footprint同次UUID+owner均0/19；组件关联namespace与item所属库等价未证，字面比较是保守policy，不是已证vendor合同或工程损坏。通用Pin-to-Pad、两个custom Pad映射及目标坐标方向未验证。四孔共线有未布局导入初态依据；仍须三个具名非共线的来源/目标基准，不可自行搬孔后冒充独立轴向测量。既有Footprint override不证明Device关联owner。
 - 对已恢复连接且文档树已核验的新隔离副本完成严格 Device/Pin-to-Pad 与 frame 核验，再对全局硬可行候选执行完整原子组、保存及独立会话重开逐项比较；当前没有满足门槛的候选或真实布局验收。
 - greedy 在更紧重叠关系下仍可失败；精确 outline datum 的整组切向搜索未实现。经验记录存在，但合格经验晋升、消费与真实反馈改进尚未完成。
 

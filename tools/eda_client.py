@@ -713,17 +713,18 @@ class EdaClient:
                 raise EdaClientError("Fresh Board import fingerprint requires exact bounded component/pin counts and a SHA-256 signature.")
         if action=="verify_component_library_bindings":
             valid_uuid=lambda value:isinstance(value,str) and re.fullmatch(r"[0-9a-f]{8,64}",value,re.IGNORECASE)
+            valid_library_key=lambda value:value=="project" or valid_uuid(value)
             pairs=args.get("pairs")
             if (not valid_uuid(args.get("expected_project_uuid")) or
                     not valid_uuid(args.get("expected_document_uuid")) or
                     args.get("expected_document_uuid")!=args.get("pcb_uuid") or
                     not isinstance(pairs,list) or not 1<=len(pairs)<=128 or
                     any(not isinstance(pair,dict) or not {"device_uuid","footprint_uuid"}.issubset(pair) or
-                        set(pair)-{"device_uuid","footprint_uuid","symbol_uuid","symbol_library_uuid","footprint_library_uuid"} or
+                        set(pair)-{"device_uuid","footprint_uuid","symbol_uuid","device_library_uuid","symbol_library_uuid","footprint_library_uuid"} or
                         not valid_uuid(pair.get("device_uuid")) or not valid_uuid(pair.get("footprint_uuid"))
                         or ("symbol_uuid" in pair and not valid_uuid(pair.get("symbol_uuid")))
-                        or ("symbol_library_uuid" in pair and not valid_uuid(pair.get("symbol_library_uuid")))
-                        or ("footprint_library_uuid" in pair and not valid_uuid(pair.get("footprint_library_uuid")))
+                        or any(key in pair and not valid_library_key(pair[key]) for key in
+                               ("device_library_uuid","symbol_library_uuid","footprint_library_uuid"))
                         for pair in pairs)):
                 raise EdaClientError("Library verification requires the exact focused PCB and bounded exact Device/Footprint pairs with optional exact Symbol identities.")
         if action=="capture_device_library_sources":
@@ -916,12 +917,15 @@ class EdaClient:
                 raise EdaClientError("Read-only G0 capture requires exact project, focused PCB and associated PCB UUIDs.")
         if action=="capture_library_mapping_sources":
             pairs=args.get("pairs")
+            valid_uuid=lambda value:isinstance(value,str) and re.fullmatch(r"[0-9a-f]{8,64}",value,re.IGNORECASE)
+            valid_library_key=lambda value:value=="project" or valid_uuid(value)
             if (not isinstance(pairs,list) or not 1<=len(pairs)<=16 or
                     any(not isinstance(pair,dict) or set(pair)-{"device_uuid","footprint_uuid","symbol_uuid","symbol_library_uuid","footprint_library_uuid"} or
                         any(not isinstance(pair.get(key),str) or not re.fullmatch(r"[0-9a-f]{8,64}",pair[key],re.IGNORECASE)
                             for key in ("device_uuid","footprint_uuid")) or
-                        any(key in pair and (not isinstance(pair[key],str) or not re.fullmatch(r"[0-9a-f]{8,64}",pair[key],re.IGNORECASE))
-                            for key in ("symbol_uuid","symbol_library_uuid","footprint_library_uuid")) for pair in pairs)):
+                        ("symbol_uuid" in pair and not valid_uuid(pair["symbol_uuid"])) or
+                        any(key in pair and not valid_library_key(pair[key])
+                            for key in ("symbol_library_uuid","footprint_library_uuid")) for pair in pairs)):
                 raise EdaClientError("Library mapping capture requires 1..16 exact UUID pairs with only fixed fields.")
         if "limit" in args and not 1 <= args["limit"] <= 8:
             raise EdaClientError("Connectivity limit must be in 1..8.")

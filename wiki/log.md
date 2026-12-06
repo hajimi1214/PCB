@@ -499,3 +499,13 @@ v0.3.27增加已知hard-near组及传递闭包的整组平移，保留锁定成�
 已审查服务只执行一次官方headless冷启动，创建新隔离子副本并恢复连接。历史project身份不等同于新运行时身份，首次历史绑定拒绝如实保留；随后新登记project与live匹配、source/layout文档树及页关联独立核验通过。源/上游原件/子副本及登记manifest未变，既有会话未关闭，新任务会话保留。没有候选布局写入、导入或保存；严格Device/Pin-to-Pad、frame、工程硬规则与真实候选保存重开仍待验证。回执只存ignored local/eda-runtime/，不晋升G0/G1。
 
 合并验证运行Python670项，669通过、1项环境跳过；JS154项全通过，168来源哈希通过，仓库错误0，测试期间代码哈希不变。验证在ignored local/g1-forward-pruning-20261206-r1/，独立实验在local/board-challenges/analysis/g1-autonomous-init-audit-20261206-r1/。精确哈希和证据边界见[G1报告](../docs/g1-placement-engine.md)。
+
+## [2026-12-06] implement | G1 库namespace严格校验与失败回执
+
+G0 composite保留组件外层Device/Footprint库namespace，同一UUID pair的冲突namespace在任何库查询前阻断，先保存结构化incomplete回执及已写model/native artifact哈希。strict action对显式hex owner要求同一项UUID+owner匹配，association复用同一规则；缺失owner和project selector不等价。修正最终错误UUID Device对象的truthy误判。mapping helper保留合法project selector并避免向geometry API传undefined；无显式owner的旧兼容仍不认证owner。
+
+独立34个association交叉用例和6个假transport用例通过；冲突实读文件回执并确认只执行前3个固定动作，无库查询/compare。最终全量Python674项运行，673通过、1项环境跳过；JS177项全通过，168来源哈希通过，仓库错误0，测试期间代码SHA稳定。ignored验证回执在local/g1-library-namespace-20261206-r2/。
+
+冻结10个执行源码、1个audit-only action与runner后，仅一次真实严格composite完成；8步骤加固定身份读回，mapping调用0。Device UUID命中0/19，Footprint UUID命中19/19但owner/同次双命中0/19，两类严格接受均0。比较fail、34个binding anomaly，其余声明差异0、4个额外Pad均解释；不能把旧UUID-only计数与新owner-aware计数等同。全部10项身份/源码/焦点/登记/manifest核验通过，6项artifact读回通过，原件/源/副本及登记未变，会话保留、焦点恢复，无几何/库/导入/保存/关闭。独立审查保留既有Footprint override不证明Device关联owner的边界。Pin-to-Pad、frame、工程硬约束与真实候选保存重开仍未通过，不晋升G0/G1。证据仅存local，回执和精确hash见[G1报告](../docs/g1-placement-engine.md)。
+
+已注册官方类型快照仅称组件getter返回关联库信息，并未明确与library item的canonical所属库同义。当前字面namespace-owner校验是保守本地policy，失败应称对应关系未验证，不推工程损坏。另独立frame审查支持四孔共线属于未布局导入初态；没有完整来源绑定机械初始化/保存重开链，不移动孔、不据自造孔位冒充独立方向证据。

@@ -121,6 +121,39 @@ class EdaTransportTests(unittest.TestCase):
             with self.subTest(invalid=invalid),self.assertRaises(EdaClientError):
                 client._action_script("verify_component_library_bindings",invalid)
 
+    def test_library_actions_preserve_exact_owners_and_the_project_selector(self):
+        client=self.client()
+        target={"expected_project_uuid":"a"*32,"expected_document_uuid":"b"*16,"pcb_uuid":"b"*16}
+        for action,fields in (
+            ("verify_component_library_bindings",("device_library_uuid","symbol_library_uuid","footprint_library_uuid")),
+            ("capture_library_mapping_sources",("symbol_library_uuid","footprint_library_uuid")),
+        ):
+            for selector in ("project","e"*32):
+                with self.subTest(action=action,selector=selector):
+                    pair={"device_uuid":"c"*32,"footprint_uuid":"d"*32,"symbol_uuid":"f"*32,
+                          **{field:selector for field in fields}}
+                    args={**target,"pairs":[pair]}
+                    _code,normalized,_digest=client._action_script(action,args)
+                    self.assertEqual(normalized,args)
+
+    def test_library_actions_reject_unbounded_or_non_library_selectors(self):
+        client=self.client()
+        target={"expected_project_uuid":"a"*32,"expected_document_uuid":"b"*16,"pcb_uuid":"b"*16}
+        for action,fields in (
+            ("verify_component_library_bindings",("device_library_uuid","symbol_library_uuid","footprint_library_uuid")),
+            ("capture_library_mapping_sources",("symbol_library_uuid","footprint_library_uuid")),
+        ):
+            for field in fields:
+                for selector in (None,True,{},[],"", "personal", "system", "project\n", "not-a-library", "a"*65):
+                    with self.subTest(action=action,field=field,selector=selector):
+                        pair={"device_uuid":"c"*32,"footprint_uuid":"d"*32,field:selector}
+                        with self.assertRaises(EdaClientError):
+                            client._action_script(action,{**target,"pairs":[pair]})
+        for action in ("verify_component_library_bindings","capture_library_mapping_sources"):
+            with self.subTest(action=action),self.assertRaises(EdaClientError):
+                client._action_script(action,{**target,"pairs":[{
+                    "device_uuid":"c"*32,"footprint_uuid":"d"*32,"symbol_uuid":"project"}]})
+
     def test_local_kicad_import_action_is_limited_to_hash_pinned_source_and_empty_destination(self):
         root=Path(self.temp.name)/"repository"
         source=root/"local"/"board-challenges"/"sources"/"rp2040-minimal-pro-global-label-compat-v3.zip"

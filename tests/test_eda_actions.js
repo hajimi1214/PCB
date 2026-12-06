@@ -407,6 +407,292 @@ test("component library audit resolves an optional exact Symbol UUID", async () 
   assert.deepEqual(symbolLookups,[[symbolUuid,null],[symbolUuid,projectLibraryUuid]]);
 });
 
+function libraryBindingFixture(){
+  const ids={project:"a".repeat(32),pcb:"b".repeat(16),device:"c".repeat(32),footprint:"d".repeat(32),
+    symbol:"e".repeat(32),projectLibrary:"f".repeat(32),personal:"2".repeat(32),system:"1".repeat(32),owner:"9".repeat(32)};
+  const state={project:{uuid:ids.project},focus:{uuid:ids.pcb,parentProjectUuid:ids.project,documentType:3},
+    boards:[{name:"Audit fixture",parentProjectUuid:ids.project,pcb:{uuid:ids.pcb}}]};
+  const requests={device:[],footprint:[],symbol:[]};
+  const handlers={device:async()=>undefined,footprint:async uuid=>({uuid}),symbol:async uuid=>({uuid})};
+  const api={
+    dmt_Project:{getCurrentProjectInfo:async()=>state.project},
+    dmt_SelectControl:{getCurrentDocumentInfo:async()=>state.focus},
+    dmt_Board:{getAllBoardsInfo:async()=>state.boards},
+    lib_LibrariesList:{getProjectLibraryUuid:async()=>ids.projectLibrary,
+      getPersonalLibraryUuid:async()=>ids.personal,getSystemLibraryUuid:async()=>ids.system}
+  };
+  for(const [kind,group] of [["device","lib_Device"],["footprint","lib_Footprint"],["symbol","lib_Symbol"]])
+    api[group]={get:async(...args)=>{requests[kind].push(args);return handlers[kind](...args);}};
+  const args={expected_project_uuid:ids.project,expected_document_uuid:ids.pcb,pcb_uuid:ids.pcb,
+    pairs:[{device_uuid:ids.device,footprint_uuid:ids.footprint}]};
+  return {ids,state,requests,handlers,api,args};
+}
+
+test("component library audit tries the declared Device owner first and records exact identity",async()=>{
+  const f=libraryBindingFixture();
+  f.args.pairs[0].device_library_uuid=f.ids.owner;
+  f.handlers.device=async(uuid,owner)=>({uuid,libraryUuid:owner,name:"Exact fixture device",
+    association:{footprintUuid:f.ids.footprint}});
+  const result=await runAction("verify_component_library_bindings",f.api,f.args);
+  assert.equal(result.ok,true);
+  assert.deepEqual(f.requests.device,[[f.ids.device,f.ids.owner]]);
+  const row=result.resolved_pairs[0];
+  assert.equal(row.device_found,true);
+  assert.equal(row.requested_device_library_uuid,f.ids.owner);
+  assert.equal(row.device_library_uuid,f.ids.owner);
+  assert.equal(row.requested_footprint_is_device_bound,true);
+  assert.deepEqual(row.device_lookup_attempts,[{requested_library_uuid:f.ids.owner,
+    requested_owner_library_uuid:f.ids.owner,found:true,uuid_matches_requested:true,
+    owner_matches_requested:true,returned_uuid:f.ids.device,returned_library_uuid:f.ids.owner}]);
+});
+
+test("component library audit rejects invalid optional owner keys before library calls",async()=>{
+  for(const field of ["device_library_uuid","footprint_library_uuid","symbol_library_uuid"])
+    for(const value of [null,42,"not-a-library","",{}]){
+      const f=libraryBindingFixture();f.args.pairs[0][field]=value;
+      const result=await runAction("verify_component_library_bindings",f.api,f.args);
+      assert.equal(result.status,"rejected",`${field}: ${JSON.stringify(value)}`);
+      assert.deepEqual(f.requests,{device:[],footprint:[],symbol:[]});
+    }
+});
+
+test("component library audit never promotes a final wrong-UUID Device response",async()=>{
+  const f=libraryBindingFixture(),wrongUuid="8".repeat(32);
+  f.handlers.device=async(_uuid,owner)=>({uuid:wrongUuid,libraryUuid:owner,
+    association:{footprintUuid:f.ids.footprint}});
+  const result=await runAction("verify_component_library_bindings",f.api,f.args);
+  const row=result.resolved_pairs[0];
+  assert.equal(result.ok,true);
+  assert.equal(row.device_found,false);
+  assert.equal(row.device_library_uuid,null);
+  assert.equal(row.requested_footprint_is_device_bound,false);
+  assert.deepEqual(f.requests.device,[[f.ids.device],[f.ids.device,f.ids.projectLibrary],
+    [f.ids.device,f.ids.personal],[f.ids.device,f.ids.system]]);
+  assert.equal(row.device_lookup_attempts.length,4);
+  assert.ok(row.device_lookup_attempts.every(attempt=>attempt.found===false&&attempt.uuid_matches_requested===false));
+  assert.equal(row.device_lookup_attempts.at(-1).returned_uuid,wrongUuid);
+});
+
+test("component library audit deduplicates explicit and fallback Device lookup owners",async()=>{
+  const f=libraryBindingFixture();
+  f.args.pairs[0].device_library_uuid=f.ids.owner;
+  f.api.lib_LibrariesList={getProjectLibraryUuid:async()=>f.ids.owner,
+    getPersonalLibraryUuid:async()=>f.ids.owner,getSystemLibraryUuid:async()=>f.ids.owner};
+  const result=await runAction("verify_component_library_bindings",f.api,f.args);
+  assert.equal(result.resolved_pairs[0].device_found,false);
+  assert.deepEqual(f.requests.device,[[f.ids.device,f.ids.owner],[f.ids.device]]);
+  assert.deepEqual(result.resolved_pairs[0].device_lookup_attempts.map(item=>item.requested_library_uuid),[f.ids.owner,null]);
+});
+
+test("component library audit keeps an explicit Device owner binding across fallback selectors",async()=>{
+  const f=libraryBindingFixture();
+  f.args.pairs[0].device_library_uuid=f.ids.owner;
+  f.handlers.device=async(uuid,selector)=>({uuid,
+    libraryUuid:selector===f.ids.projectLibrary?f.ids.owner:f.ids.personal});
+  const result=await runAction("verify_component_library_bindings",f.api,f.args);
+  const row=result.resolved_pairs[0];
+  assert.equal(row.device_found,true);
+  assert.equal(row.device_library_uuid,f.ids.owner);
+  assert.deepEqual(f.requests.device,[[f.ids.device,f.ids.owner],[f.ids.device],[f.ids.device,f.ids.projectLibrary]]);
+  assert.deepEqual(row.device_lookup_attempts.map(item=>item.owner_matches_requested),[false,false,true]);
+  assert.deepEqual(row.device_lookup_attempts.map(item=>item.found),[false,false,true]);
+});
+
+test("component library audit rejects wrong or absent declared Device owner on every fallback",async()=>{
+  for(const returnedOwner of ["8".repeat(32),undefined]){
+    const f=libraryBindingFixture();f.args.pairs[0].device_library_uuid=f.ids.owner;
+    f.handlers.device=async uuid=>({uuid,libraryUuid:returnedOwner,association:{footprintUuid:f.ids.footprint}});
+    const result=await runAction("verify_component_library_bindings",f.api,f.args);
+    const row=result.resolved_pairs[0];
+    assert.equal(row.device_found,false);
+    assert.equal(row.requested_footprint_is_device_bound,false);
+    assert.ok(row.device_lookup_attempts.every(item=>item.uuid_matches_requested&&item.owner_matches_requested===false&&!item.found));
+    assert.equal(row.device_lookup_attempts.at(-1).returned_library_uuid,returnedOwner??null);
+  }
+});
+
+test("component library audit treats project as a lookup selector rather than a returned owner UUID",async()=>{
+  const f=libraryBindingFixture();f.args.pairs[0].device_library_uuid="project";
+  f.handlers.device=async uuid=>({uuid,libraryUuid:f.ids.owner});
+  const result=await runAction("verify_component_library_bindings",f.api,f.args);
+  const row=result.resolved_pairs[0];
+  assert.equal(row.device_found,true);
+  assert.equal(row.device_library_uuid,f.ids.owner);
+  assert.deepEqual(f.requests.device,[[f.ids.device,"project"]]);
+  assert.equal(row.device_lookup_attempts[0].owner_matches_requested,null);
+});
+
+test("component library audit records thrown Device lookups and does not retain stale responses",async()=>{
+  const f=libraryBindingFixture();f.args.pairs[0].device_library_uuid=f.ids.owner;
+  f.handlers.device=async(uuid,selector)=>{
+    if(selector===f.ids.owner){const error=new Error("sensitive fixture detail");error.code="E_LOOKUP";throw error;}
+    if(selector===undefined)return {uuid:"8".repeat(32),libraryUuid:f.ids.owner};
+    return selector===f.ids.projectLibrary?{uuid,libraryUuid:f.ids.owner}:undefined;
+  };
+  const result=await runAction("verify_component_library_bindings",f.api,f.args);
+  const row=result.resolved_pairs[0];
+  assert.equal(row.device_found,true);
+  assert.deepEqual(row.device_lookup_errors,[{library_uuid:f.ids.owner,name:"Error",code:"E_LOOKUP"}]);
+  assert.deepEqual(row.device_lookup_attempts.map(item=>item.found),[false,false,true]);
+  assert.equal(row.device_lookup_attempts[0].returned_uuid,null);
+  assert.equal(JSON.stringify(result).includes("sensitive fixture detail"),false);
+});
+
+test("component library audit preserves legacy no-owner UUID resolution and call order",async()=>{
+  for(const defaultFound of [true,false]){
+    const f=libraryBindingFixture();
+    f.handlers.device=async(uuid,selector)=>
+      (defaultFound&&selector===undefined)||(!defaultFound&&selector===f.ids.system)?{uuid}:undefined;
+    const result=await runAction("verify_component_library_bindings",f.api,f.args);
+    const row=result.resolved_pairs[0];
+    assert.equal(row.device_found,true);
+    assert.equal(row.device_library_uuid,null);
+    assert.equal(row.requested_device_library_uuid,null);
+    assert.deepEqual(f.requests.device,defaultFound?[[f.ids.device]]:[[f.ids.device],
+      [f.ids.device,f.ids.projectLibrary],[f.ids.device,f.ids.personal],[f.ids.device,f.ids.system]]);
+    assert.ok(row.device_lookup_attempts.every(item=>item.owner_matches_requested===null));
+  }
+});
+
+test("component library audit requires exact declared Footprint and Symbol owner namespaces",async()=>{
+  for(const kind of ["footprint","symbol"])
+    for(const mismatch of ["uuid","owner","missing-owner"]){
+      const f=libraryBindingFixture(),uuid=f.ids[kind];
+      if(kind==="symbol")f.args.pairs[0].symbol_uuid=uuid;
+      f.args.pairs[0][`${kind}_library_uuid`]=f.ids.owner;
+      f.handlers[kind]=async()=>({uuid:mismatch==="uuid"?"8".repeat(32):uuid,
+        libraryUuid:mismatch==="missing-owner"?undefined:mismatch==="owner"?f.ids.personal:f.ids.owner});
+      const result=await runAction("verify_component_library_bindings",f.api,f.args);
+      const row=result.resolved_pairs[0];
+      assert.equal(row[`${kind}_found`],false,`${kind}/${mismatch}`);
+      assert.equal(row[`${kind}_library_uuid`],null);
+      assert.ok(row[`${kind}_lookup_attempts`].every(item=>!item.found));
+      assert.equal(row[`${kind}_lookup_attempts`][0].requested_library_uuid,f.ids.owner);
+    }
+});
+
+test("component library audit resolves exact Footprint and Symbol owners through fallback selectors",async()=>{
+  for(const kind of ["footprint","symbol"]){
+    const f=libraryBindingFixture(),uuid=f.ids[kind];
+    if(kind==="symbol")f.args.pairs[0].symbol_uuid=uuid;
+    f.args.pairs[0][`${kind}_library_uuid`]=f.ids.owner;
+    f.handlers[kind]=async(requested,selector)=>({uuid:requested,
+      libraryUuid:selector===f.ids.projectLibrary?f.ids.owner:f.ids.personal});
+    const result=await runAction("verify_component_library_bindings",f.api,f.args);
+    const row=result.resolved_pairs[0];
+    assert.equal(row[`${kind}_found`],true);
+    assert.equal(row[`${kind}_library_uuid`],f.ids.owner);
+    assert.deepEqual(f.requests[kind],[[uuid,f.ids.owner],[uuid,f.ids.projectLibrary]]);
+    assert.deepEqual(row[`${kind}_lookup_attempts`].map(item=>item.owner_matches_requested),[false,true]);
+  }
+});
+
+function libraryAssociationFixture(associationForIds){
+  const f=libraryBindingFixture();
+  f.args.pairs[0].device_library_uuid=f.ids.personal;
+  f.args.pairs[0].footprint_library_uuid=f.ids.owner;
+  f.handlers.device=async uuid=>({uuid,libraryUuid:f.ids.personal,association:associationForIds(f.ids)});
+  f.handlers.footprint=async uuid=>({uuid,libraryUuid:f.ids.owner});
+  return f;
+}
+
+test("component library audit rejects a different owner in Device footprint associations",async()=>{
+  const f=libraryAssociationFixture(ids=>({footprints:[{uuid:ids.footprint,libraryUuid:ids.system,isPrimary:true}]}));
+  const result=await runAction("verify_component_library_bindings",f.api,f.args);
+  const row=result.resolved_pairs[0];
+  assert.equal(result.ok,true);
+  assert.equal(row.device_found,true);
+  assert.equal(row.footprint_found,true);
+  assert.equal(row.requested_footprint_is_device_bound,false);
+  assert.equal(row.associated_footprints[0].libraryUuid,f.ids.system);
+});
+
+test("component library audit rejects a different owner in legacy Device footprint associations",async()=>{
+  const f=libraryAssociationFixture(ids=>({footprint:{uuid:ids.footprint,libraryUuid:ids.system}}));
+  const result=await runAction("verify_component_library_bindings",f.api,f.args);
+  const row=result.resolved_pairs[0];
+  assert.equal(result.ok,true);
+  assert.equal(row.device_found,true);
+  assert.equal(row.footprint_found,true);
+  assert.equal(row.requested_footprint_is_device_bound,false);
+  assert.equal(row.associated_footprints[0].libraryUuid,f.ids.system);
+});
+
+test("component library audit does not equate missing or project association owners to an explicit owner",async()=>{
+  for(const format of ["array","legacy","uuid-only"])
+    for(const owner of [undefined,"project"]){
+      const f=libraryAssociationFixture(ids=>format==="array"?
+        {footprints:[{uuid:ids.footprint,libraryUuid:owner}]}:format==="legacy"?
+        {footprint:{uuid:ids.footprint,libraryUuid:owner}}:{footprintUuid:ids.footprint});
+      const result=await runAction("verify_component_library_bindings",f.api,f.args);
+      const row=result.resolved_pairs[0];
+      assert.equal(result.ok,true);
+      assert.equal(row.device_found,true,`${format}/${owner}`);
+      assert.equal(row.footprint_found,true,`${format}/${owner}`);
+      assert.equal(row.requested_footprint_is_device_bound,false,`${format}/${owner}`);
+    }
+});
+
+test("component library audit accepts an exact declared Footprint association owner",async()=>{
+  for(const format of ["array","legacy"]){
+    const f=libraryAssociationFixture(ids=>format==="array"?
+      {footprints:[{uuid:ids.footprint,libraryUuid:ids.owner,isPrimary:true}]}:
+      {footprint:{uuid:ids.footprint,libraryUuid:ids.owner}});
+    const result=await runAction("verify_component_library_bindings",f.api,f.args);
+    const row=result.resolved_pairs[0];
+    assert.equal(result.ok,true);
+    assert.equal(row.device_found,true,format);
+    assert.equal(row.footprint_found,true,format);
+    assert.equal(row.requested_footprint_is_device_bound,true,format);
+  }
+});
+
+test("component library audit preserves UUID-only association checks without an explicit owner",async()=>{
+  for(const requestedOwner of [undefined,"project"])
+    for(const associationOwner of [undefined,"project","1".repeat(32)]){
+      const f=libraryAssociationFixture(ids=>({footprints:[{uuid:ids.footprint,libraryUuid:associationOwner}]}));
+      if(requestedOwner===undefined)delete f.args.pairs[0].footprint_library_uuid;
+      else f.args.pairs[0].footprint_library_uuid=requestedOwner;
+      const result=await runAction("verify_component_library_bindings",f.api,f.args);
+      const row=result.resolved_pairs[0];
+      assert.equal(result.ok,true);
+      assert.equal(row.device_found,true);
+      assert.equal(row.footprint_found,true);
+      assert.equal(row.requested_footprint_is_device_bound,true);
+      assert.equal(row.requested_footprint_library_uuid,requestedOwner??null);
+      assert.ok(row.footprint_lookup_attempts.every(item=>item.owner_matches_requested===null));
+    }
+});
+
+test("component library audit rejects a wrong association UUID despite an exact Footprint owner",async()=>{
+  for(const format of ["array","legacy"]){
+    const f=libraryAssociationFixture(ids=>format==="array"?
+      {footprints:[{uuid:"8".repeat(32),libraryUuid:ids.owner,isPrimary:true}]}:
+      {footprint:{uuid:"8".repeat(32),libraryUuid:ids.owner}});
+    const result=await runAction("verify_component_library_bindings",f.api,f.args);
+    const row=result.resolved_pairs[0];
+    assert.equal(result.ok,true);
+    assert.equal(row.device_found,true,format);
+    assert.equal(row.footprint_found,true,format);
+    assert.equal(row.requested_footprint_is_device_bound,false,format);
+  }
+});
+
+test("component library audit preserves exact project focus and unique Board gates",async()=>{
+  for(const mismatch of ["project","focus","duplicate-board","post-lookup-focus"]){
+    const f=libraryBindingFixture();
+    if(mismatch==="project")f.state.project={uuid:"8".repeat(32)};
+    if(mismatch==="focus")f.state.focus={...f.state.focus,uuid:"8".repeat(16)};
+    if(mismatch==="duplicate-board")f.state.boards.push({...f.state.boards[0]});
+    if(mismatch==="post-lookup-focus")f.handlers.footprint=async uuid=>{
+      f.state.focus={...f.state.focus,uuid:"8".repeat(16)};return {uuid};
+    };
+    const result=await runAction("verify_component_library_bindings",f.api,f.args);
+    assert.equal(result.status,"target_mismatch",mismatch);
+    if(mismatch!=="post-lookup-focus")assert.deepEqual(f.requests.device,[]);
+  }
+});
+
 test("Device library search returns compact exact-property lookup rows", async () => {
   const projectUuid="a".repeat(32),pcbUuid="b".repeat(16),libraryUuid="c".repeat(32);
   const deviceUuid="d".repeat(32),symbolUuid="e".repeat(32),footprintUuid="f".repeat(32);
@@ -705,6 +991,112 @@ test("mapping source capture reports exact Symbol and Footprint geometry without
   assert.deepEqual(result.pairs[0].footprint.geometry_records.map(row=>row.pad_number),["1"]);
   assert.ok(result.pairs[0].symbol.lookup_attempts.some(row=>row.status==="unsupported_malformed_source"));
   assert.equal(result.pin_to_pad_mapping_status,undefined);
+});
+
+function mappingSourceFixture(){
+  const f=libraryBindingFixture();
+  f.sourceCalls={symbol:[],footprint:[],geometry:[],file:[]};
+  f.api.lib_LibrariesList.getProjectLibraryUuid=async()=>"project";
+  f.handlers.device=async(uuid,library)=>library==="project"?{uuid,libraryUuid:"project",
+    association:{symbolUuid:f.ids.symbol,symbol:{uuid:f.ids.symbol,libraryUuid:"project"},
+      footprint:{uuid:f.ids.footprint,libraryUuid:"project"}}}:undefined;
+  for(const [kind,group] of [["symbol","lib_Symbol"],["footprint","lib_Footprint"]])
+    f.api[group].getDocumentSource=async(uuid,library)=>{
+      f.sourceCalls[kind].push([uuid,library]);
+      return library!=="project"?undefined:JSON.stringify({primitive:kind==="symbol"?
+        [{primitiveId:"pin-1",pinNumber:"1",pinName:"GND"}]:[{primitiveId:"pad-1",padNumber:"1"}]});
+    };
+  return f;
+}
+
+test("mapping source capture retains the project selector for exact source records",async()=>{
+  const f=mappingSourceFixture();
+  const result=await runAction("capture_library_mapping_sources",f.api,f.args);
+  assert.equal(result.ok,true);
+  assert.equal(result.status,"observed");
+  assert.equal(result.project_library_uuid,"project");
+  assert.ok(f.requests.device.some(args=>args[0]===f.ids.device&&args[1]==="project"));
+  assert.deepEqual(f.sourceCalls.symbol,[[f.ids.symbol,"project"]]);
+  assert.deepEqual(f.sourceCalls.footprint,[[f.ids.footprint,"project"]]);
+  assert.equal(result.pairs[0].symbol.status,"observed");
+  assert.equal(result.pairs[0].footprint.status,"observed");
+  assert.deepEqual(result.pairs[0].symbol.records.map(row=>row.pin_number),["1"]);
+  assert.deepEqual(result.pairs[0].footprint.records.map(row=>row.pad_number),["1"]);
+  assert.equal(result.pin_to_pad_mapping_status,undefined);
+  assert.equal(result.pairs[0].pin_to_pad_mapping_status,undefined);
+});
+
+test("mapping source capture permits project geometry fallback without undefined geometry owner",async()=>{
+  const f=mappingSourceFixture();
+  for(const [kind,group] of [["symbol","lib_Symbol"],["footprint","lib_Footprint"]]){
+    f.api[group].getDocumentSource=async(uuid,library)=>{f.sourceCalls[kind].push([uuid,library]);return undefined;};
+    f.api[group].getGeometry=async(uuid,library)=>{
+      f.sourceCalls.geometry.push([kind,uuid,library]);
+      return library!=="project"?undefined:kind==="symbol"?
+        {pins:[{pinId:"pin-1",pinNumber:"A1",pinName:"GND"}]}:{pads:[{padId:"pad-1",padNumber:"1"}]};
+    };
+  }
+  const result=await runAction("capture_library_mapping_sources",f.api,f.args);
+  assert.equal(result.ok,true);
+  assert.equal(result.pairs[0].symbol.status,"geometry_observed");
+  assert.equal(result.pairs[0].footprint.status,"geometry_observed");
+  assert.deepEqual(f.sourceCalls.geometry,[["symbol",f.ids.symbol,"project"],["footprint",f.ids.footprint,"project"]]);
+  assert.ok(f.sourceCalls.geometry.every(args=>args[2]!==undefined));
+  assert.equal(result.pin_to_pad_mapping_status,undefined);
+});
+
+test("mapping source capture rejects arbitrary caller library selectors before reads",async()=>{
+  for(const field of ["symbol_library_uuid","footprint_library_uuid"]){
+    const f=mappingSourceFixture();f.args.pairs[0][field]="arbitrary-selector";
+    const result=await runAction("capture_library_mapping_sources",f.api,f.args);
+    assert.equal(result.status,"rejected",field);
+    assert.deepEqual(f.requests.device,[]);
+    assert.deepEqual(f.sourceCalls.symbol,[]);
+    assert.deepEqual(f.sourceCalls.footprint,[]);
+  }
+});
+
+test("mapping source capture filters arbitrary runtime and association selectors from every API",async()=>{
+  const valid=value=>value===undefined||value==="project"||typeof value==="string"&&/^[0-9a-f]{8,64}$/i.test(value);
+  for(const mode of ["runtime-invalid","association-invalid","all-invalid"]){
+    const f=mappingSourceFixture();
+    if(mode!=="association-invalid")f.api.lib_LibrariesList.getProjectLibraryUuid=async()=>"arbitrary-selector";
+    if(mode==="all-invalid")f.api.lib_LibrariesList.getSystemLibraryUuid=async()=>"arbitrary-selector";
+    f.handlers.device=async(uuid,library)=>{
+      const selected=mode==="runtime-invalid"?f.ids.system:mode==="association-invalid"?"project":undefined;
+      return library===selected?{uuid,libraryUuid:"arbitrary-selector",association:{symbolUuid:f.ids.symbol,
+        symbol:{uuid:f.ids.symbol,libraryUuid:"arbitrary-selector"},
+        footprint:{uuid:f.ids.footprint,libraryUuid:"arbitrary-selector"}}}:undefined;
+    };
+    f.api.sys_FileManager={};
+    for(const [kind,group,fileMethod] of [["symbol","lib_Symbol","getSymbolFileBySymbolUuid"],
+      ["footprint","lib_Footprint","getFootprintFileByFootprintUuid"]]){
+      f.api[group].getDocumentSource=async(uuid,library)=>{f.sourceCalls[kind].push([uuid,library]);return undefined;};
+      f.api[group].getGeometry=async(uuid,library)=>{f.sourceCalls.geometry.push([kind,uuid,library]);return undefined;};
+      f.api.sys_FileManager[fileMethod]=async(uuid,library)=>{f.sourceCalls.file.push([kind,uuid,library]);return undefined;};
+    }
+    const result=await runAction("capture_library_mapping_sources",f.api,f.args);
+    assert.equal(result.ok,true,mode);
+    assert.ok(f.requests.device.every(args=>valid(args[1])),mode);
+    for(const kind of ["symbol","footprint"])
+      assert.ok(f.sourceCalls[kind].every(args=>valid(args[1])),`${mode}/${kind}`);
+    assert.ok(f.sourceCalls.geometry.every(args=>args[2]!==undefined&&valid(args[2])),mode);
+    assert.ok(f.sourceCalls.file.every(args=>valid(args[2])),mode);
+    assert.ok(f.sourceCalls.file.length>0,mode);
+    assert.equal(result.pin_to_pad_mapping_status,undefined);
+  }
+});
+
+test("mapping source capture still rejects target drift after successful project source reads",async()=>{
+  const f=mappingSourceFixture(),getSource=f.api.lib_Footprint.getDocumentSource;
+  f.api.lib_Footprint.getDocumentSource=async(...args)=>{
+    const source=await getSource(...args);
+    f.state.focus={...f.state.focus,uuid:"8".repeat(16)};
+    return source;
+  };
+  const result=await runAction("capture_library_mapping_sources",f.api,f.args);
+  assert.equal(result.status,"target_mismatch");
+  assert.deepEqual(f.sourceCalls.footprint,[[f.ids.footprint,"project"]]);
 });
 
 test("local EPRO2 import saves and opens one offline EPRJ3 project",async()=>{

@@ -16,6 +16,7 @@ if(!isUuid(a.expected_project_uuid)||!isUuid(a.expected_document_uuid)||!isUuid(
 for(const pair of a.pairs)
   if(!pair||!isUuid(pair.device_uuid)||!isUuid(pair.footprint_uuid)||
      (pair.symbol_uuid!==undefined&&!isUuid(pair.symbol_uuid))||
+     (pair.device_library_uuid!==undefined&&!isLibraryKey(pair.device_library_uuid))||
      (pair.symbol_library_uuid!==undefined&&!isLibraryKey(pair.symbol_library_uuid))||
      (pair.footprint_library_uuid!==undefined&&!isLibraryKey(pair.footprint_library_uuid)))
     return fail("rejected","A Device/Footprint pair contains an invalid UUID");
@@ -33,26 +34,36 @@ if(!Array.isArray(boards)||boards.length>64||
 const projectLibraryUuid=await api.lib_LibrariesList.getProjectLibraryUuid();
 const systemLibraryUuid=await api.lib_LibrariesList.getSystemLibraryUuid();
 const personalLibraryUuid=await api.lib_LibrariesList.getPersonalLibraryUuid();
+// A project selector is a lookup entry point, not proof of an item's owner UUID.
+// With no explicit owner, retain the existing exact-item-UUID contract.
+const matchesItem=(item,uuid,owner)=>item?.uuid===uuid&&(!isUuid(owner)||item?.libraryUuid===owner);
+const lookupAttempt=(item,uuid,owner,libraryUuid)=>({requested_library_uuid:libraryUuid??null,
+  requested_owner_library_uuid:owner??null,found:matchesItem(item,uuid,owner),
+  uuid_matches_requested:item?.uuid===uuid,
+  owner_matches_requested:isUuid(owner)?item?.libraryUuid===owner:null,
+  returned_uuid:item?.uuid??null,returned_library_uuid:item?.libraryUuid??null});
 const records=[];
 for(const pair of a.pairs){
   let device,footprint,symbol;
-  const deviceErrors=[],footprintErrors=[],symbolErrors=[],symbolLookupAttempts=[],footprintLookupAttempts=[];
-  try{device=await api.lib_Device.get(pair.device_uuid);}catch(error){deviceErrors.push({name:error?.name??null,code:error?.code??null});}
-  const deviceLibraries=[projectLibraryUuid,personalLibraryUuid,systemLibraryUuid]
-    .filter((value,index,values)=>typeof value==="string"&&value&&values.indexOf(value)===index);
+  const deviceErrors=[],footprintErrors=[],symbolErrors=[],deviceLookupAttempts=[],symbolLookupAttempts=[],footprintLookupAttempts=[];
+  const deviceLibraries=[pair.device_library_uuid,undefined,projectLibraryUuid,personalLibraryUuid,systemLibraryUuid]
+    .filter((value,index,values)=>(value===undefined||typeof value==="string"&&value)&&values.indexOf(value)===index);
   for(const libraryUuid of deviceLibraries){
-    if(device?.uuid===pair.device_uuid)break;
-    try{device=await api.lib_Device.get(pair.device_uuid,libraryUuid);}
-    catch(error){deviceErrors.push({library_uuid:libraryUuid,name:error?.name??null,code:error?.code??null});}
+    let item;
+    try{item=libraryUuid===undefined?await api.lib_Device.get(pair.device_uuid):await api.lib_Device.get(pair.device_uuid,libraryUuid);}
+    catch(error){deviceErrors.push({library_uuid:libraryUuid??null,name:error?.name??null,code:error?.code??null});}
+    const attempt=lookupAttempt(item,pair.device_uuid,pair.device_library_uuid,libraryUuid);
+    deviceLookupAttempts.push(attempt);
+    if(attempt.found){device=item;break;}
   }
   const footprintLibraries=[pair.footprint_library_uuid,projectLibraryUuid,personalLibraryUuid,systemLibraryUuid,undefined]
     .filter((value,index,values)=>values.findIndex(item=>item===value)===index);
   for(const libraryUuid of footprintLibraries){
     try{footprint=await api.lib_Footprint.get(pair.footprint_uuid,libraryUuid);}
     catch(error){footprintErrors.push({library_uuid:libraryUuid??null,name:error?.name??null,code:error?.code??null});}
-    footprintLookupAttempts.push({requested_library_uuid:libraryUuid??null,found:footprint?.uuid===pair.footprint_uuid,
-      returned_uuid:footprint?.uuid??null,returned_library_uuid:footprint?.libraryUuid??null});
-    if(footprint?.uuid===pair.footprint_uuid)break;
+    const attempt=lookupAttempt(footprint,pair.footprint_uuid,pair.footprint_library_uuid,libraryUuid);
+    footprintLookupAttempts.push(attempt);
+    if(attempt.found)break;
     footprint=undefined;
   }
   if(pair.symbol_uuid){
@@ -61,10 +72,9 @@ for(const pair of a.pairs){
     for(const libraryUuid of symbolLibraries){
       try{symbol=await api.lib_Symbol.get(pair.symbol_uuid,libraryUuid);}
       catch(error){symbolErrors.push({library_uuid:libraryUuid??null,name:error?.name??null,code:error?.code??null});}
-      symbolLookupAttempts.push({requested_library_uuid:libraryUuid??null,
-        found:symbol?.uuid===pair.symbol_uuid,returned_uuid:symbol?.uuid??null,
-        returned_library_uuid:symbol?.libraryUuid??null,returned_type:symbol?.type??null});
-      if(symbol?.uuid===pair.symbol_uuid)break;
+      const attempt=lookupAttempt(symbol,pair.symbol_uuid,pair.symbol_library_uuid,libraryUuid);
+      symbolLookupAttempts.push({...attempt,returned_type:symbol?.type??null});
+      if(attempt.found)break;
       symbol=undefined;
     }
   }
@@ -76,16 +86,21 @@ for(const pair of a.pairs){
   })):[{uuid:association.footprintUuid??association.footprint?.uuid??null,
     libraryUuid:association.footprint?.libraryUuid??null,name:association.footprint?.name??null,isPrimary:true}];
   records.push({device_uuid:pair.device_uuid,footprint_uuid:pair.footprint_uuid,
-    device_found:!!device,footprint_found:!!footprint,
+    device_found:matchesItem(device,pair.device_uuid,pair.device_library_uuid),
+    footprint_found:matchesItem(footprint,pair.footprint_uuid,pair.footprint_library_uuid),
+    requested_device_library_uuid:pair.device_library_uuid??null,
+    requested_footprint_library_uuid:pair.footprint_library_uuid??null,
     device_library_uuid:device?.libraryUuid??null,footprint_library_uuid:footprint?.libraryUuid??null,
     device_name:device?.name??null,footprint_name:footprint?.name??null,
     device_primary_footprint_uuid:devicePrimaryFootprintUuid,
-    requested_footprint_is_device_bound:associated.some(item=>item.uuid===pair.footprint_uuid),
-    ...(pair.symbol_uuid?{symbol_uuid:pair.symbol_uuid,symbol_found:!!symbol,
+    requested_footprint_is_device_bound:associated.some(item=>matchesItem(item,pair.footprint_uuid,pair.footprint_library_uuid)),
+    ...(pair.symbol_uuid?{symbol_uuid:pair.symbol_uuid,symbol_found:matchesItem(symbol,pair.symbol_uuid,pair.symbol_library_uuid),
+      requested_symbol_library_uuid:pair.symbol_library_uuid??null,
       symbol_library_uuid:symbol?.libraryUuid??null,symbol_name:symbol?.name??null,
       symbol_type:symbol?.type??null,
       symbol_lookup_errors:symbolErrors,symbol_lookup_attempts:symbolLookupAttempts}:{}),
-    associated_footprints:associated,device_lookup_errors:deviceErrors,footprint_lookup_errors:footprintErrors,
+    associated_footprints:associated,device_lookup_errors:deviceErrors,device_lookup_attempts:deviceLookupAttempts,
+    footprint_lookup_errors:footprintErrors,
     footprint_lookup_attempts:footprintLookupAttempts});
 }
 const focusAfter=await api.dmt_SelectControl.getCurrentDocumentInfo();
