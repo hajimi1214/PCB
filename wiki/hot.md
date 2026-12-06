@@ -14,6 +14,8 @@ G1 尚未通过。引擎 v0.3.28 在 greedy 初始化时立即检查 hard-near/s
 
 已恢复连接的新隔离副本只重采一次严格G0：Device 0/19；Footprint UUID命中19/19，但owner和同次双匹配均0/19。比较fail，34个binding anomaly；其余声明差异为0，4个额外Pad均解释。全部10项身份/源码/焦点/manifest核验通过，6项artifact大小SHA读回通过。原件、源与副本及登记未变，会话保留、焦点恢复，没有几何/库/导入/保存/关闭。真实回执及精确hash见 [G1 报告](../docs/g1-placement-engine.md)。
 
+同日另摄入三份官方来源：CLI 指南、国内下载页与 Pro 更新记录；4.1.126 于 2026-12-04 发布。能力以已安装客户端 `--help`、`doc api`、`doc format` 为准；`invoke` 还要核查 `value` 的业务结果。升级后单铺铜重建路径需单独验证，该入口目前只对 4.1.100 有运行时证据；4.1.126 的安装/能力尚未实测。详见 [EDA 来源与研究](sources/eda-research.md)。
+
 ## Active themes
 
 - [G1 自主布局引擎](../docs/g1-placement-engine.md)

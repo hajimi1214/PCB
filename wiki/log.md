@@ -509,3 +509,7 @@ G0 composite保留组件外层Device/Footprint库namespace，同一UUID pair的�
 冻结10个执行源码、1个audit-only action与runner后，仅一次真实严格composite完成；8步骤加固定身份读回，mapping调用0。Device UUID命中0/19，Footprint UUID命中19/19但owner/同次双命中0/19，两类严格接受均0。比较fail、34个binding anomaly，其余声明差异0、4个额外Pad均解释；不能把旧UUID-only计数与新owner-aware计数等同。全部10项身份/源码/焦点/登记/manifest核验通过，6项artifact读回通过，原件/源/副本及登记未变，会话保留、焦点恢复，无几何/库/导入/保存/关闭。独立审查保留既有Footprint override不证明Device关联owner的边界。Pin-to-Pad、frame、工程硬约束与真实候选保存重开仍未通过，不晋升G0/G1。证据仅存local，回执和精确hash见[G1报告](../docs/g1-placement-engine.md)。
 
 已注册官方类型快照仅称组件getter返回关联库信息，并未明确与library item的canonical所属库同义。当前字面namespace-owner校验是保守本地policy，失败应称对应关系未验证，不推工程损坏。另独立frame审查支持四孔共线属于未布局导入初态；没有完整来源绑定机械初始化/保存重开链，不移动孔、不据自造孔位冒充独立方向证据。
+
+## [2026-12-06] ingest | 官方 Pro CLI 指南与 4.1.126 发布信息
+
+实际读取并保存国内官方 AI CLI 指南、客户端下载页及 Pro 更新记录的不可覆盖快照，更新来源清单和 EDA 研究页。官方页面列出的 Windows x64 当前版本为 4.1.126，发布日期为 2026-12-04。指南强调版本能力以本机 `--help`、`doc api` 和 `doc format` 为准，并须分别检查 CLI 外层 `ok` 与 `invoke` 的 `value` 业务结果；异步刷新与超时后代码仍可能运行须纳入安全边界。当前客户端升级尚未验证；单铺铜重建路径仍仅对 Pro 4.1.100 有运行时验证。来源哈希/许可/定位见 [sources.json](../research/eda/sources.json)，摘要见 [EDA 研究页](sources/eda-research.md)。
