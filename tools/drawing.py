@@ -2502,6 +2502,8 @@ class DrawingService:
                     not isinstance(opened_value.get("sessionId"),str) or not opened_value["sessionId"]):
                 raise DrawingError("Fresh independent layout-verification session did not open.")
             new_session_id=opened_value["sessionId"]
+            if new_session_id==old_session_id:
+                raise DrawingError("Fresh layout verification reused the pre-save EDA session.")
             attempt.update({"status":"fresh_blank_session_opened","old_session_closed":old_session_closed,
                 "verification_session_id":new_session_id})
             self.rewrite(attempt_path,attempt)
@@ -2537,12 +2539,18 @@ class DrawingService:
                 after_save.get("semantic_source_sha256"))
             final_sessions=self.client._run_cli(["session","list"],"verify_saved_layout_final_session",timeout_seconds=60)
             final_rows=final_sessions.get("value") if isinstance(final_sessions,dict) else None
-            verifier_alive=any(isinstance(row,dict) and row.get("sessionId")==new_session_id and
-                row.get("status")=="alive" and row.get("origin")=="cli" and
-                row.get("headless") is True
-                for row in final_rows or [])
-            if not verifier_alive:
-                raise DrawingError("The independent layout-verification session is not alive after readback.")
+            if (not isinstance(final_sessions,dict) or final_sessions.get("status")!="ok" or
+                    not isinstance(final_rows,list)):
+                raise DrawingError("Independent layout-verification session inventory could not be confirmed after readback.")
+            live_copy_sessions=[row for row in final_rows if isinstance(row,dict) and
+                row.get("status")=="alive" and isinstance(row.get("path"),str) and
+                Path(row["path"]).resolve()==Path(record["path"]).resolve()]
+            old_session_alive=any(isinstance(row,dict) and row.get("sessionId")==old_session_id and
+                row.get("status")=="alive" for row in final_rows)
+            if (len(live_copy_sessions)!=1 or live_copy_sessions[0].get("sessionId")!=new_session_id or
+                    live_copy_sessions[0].get("origin")!="cli" or
+                    live_copy_sessions[0].get("headless") is not True or old_session_alive):
+                raise DrawingError("The independent layout-verification session is not the unique exact live native-copy session after readback.")
             result={**attempt,"status":"independent_layout_reopen_verified","retry_allowed":False,
                 "old_session_closed":True,"verification_session_id":new_session_id,"verification_session_alive":True,
                 "same_session_comparison_status":same_session.get("comparison_status"),
@@ -2763,6 +2771,11 @@ class DrawingService:
                 self.write(result_path,evidence)
                 raise DrawingError("Fresh verification session opening was not confirmed; inspect its saved result before retrying.")
             new_session_id=opened_value["sessionId"]
+            if new_session_id==old_session_id:
+                evidence={**attempt,"new_session_id":new_session_id,"status":"verification_session_reused",
+                    "open_result":opened}
+                self.write(result_path,evidence)
+                raise DrawingError("Fresh Board verification reused the pre-save EDA session.")
             self.rewrite(attempt_path,{**attempt,"new_session_id":new_session_id,"status":"opened_blank_session"})
             sessions=self.client.list_sessions()
             session_rows=sessions.get("sessions") if isinstance(sessions,dict) else None

@@ -15,6 +15,11 @@ import shutil
 import tempfile
 from typing import Any
 
+try:
+    from tools.epro2 import Epro2Error, MAX_MEMBER_BYTES, _document_records, _split_log_record
+except ModuleNotFoundError:
+    from epro2 import Epro2Error, MAX_MEMBER_BYTES, _document_records, _split_log_record
+
 
 class Eprj3BindingError(ValueError):
     """The two EPRJ3 inputs do not provide an exact safe library crosswalk."""
@@ -330,44 +335,85 @@ def _read_project_profile(index_path: Path) -> dict[str, Any]:
 
 
 def _parse_document_groups(path: Path) -> list[dict[str, Any]]:
+    """Read a snapshot or replay native log history without reviving deleted records."""
     groups: list[dict[str, Any]] = []
     current = None
+    parsed_rows: dict[int, tuple[dict[str, Any], Any]] = {}
+    seen_documents = set()
+    seen_records = set()
+    needs_replay = False
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        if path.stat().st_size > MAX_MEMBER_BYTES:
+            raise Eprj3BindingError("An EPRJ3 design file exceeds the local byte limit.")
+        raw = path.read_bytes()
+        if len(raw) > MAX_MEMBER_BYTES:
+            raise Eprj3BindingError("An EPRJ3 design file exceeds the local byte limit.")
+        lines = raw.decode("utf-8-sig").splitlines()
     except (OSError, UnicodeError) as exc:
         raise Eprj3BindingError("An EPRJ3 design file is not readable UTF-8 text.") from exc
     for number, line in enumerate(lines, start=1):
-        final_record_without_delimiter = number == len(lines) and not line.endswith("|")
-        if (len(line.encode("utf-8")) > 8 * 1024 * 1024 or "||" not in line or
-                (not line.endswith("|") and not final_record_without_delimiter)):
-            raise Eprj3BindingError(f"An EPRJ3 record at line {number} is malformed or oversized.")
-        header_text, body_text = line.split("||", 1)
-        if line.endswith("|"):
-            body_text = body_text[:-1]
+        if not line:
+            continue
         try:
-            header = json.loads(header_text)
-            body = json.loads(body_text)
-        except json.JSONDecodeError as exc:
-            raise Eprj3BindingError(f"An EPRJ3 record at line {number} is not valid JSON.") from exc
-        if not isinstance(header, dict) or not isinstance(body, dict) or not isinstance(header.get("type"), str):
-            raise Eprj3BindingError(f"An EPRJ3 record at line {number} has no exact record type.")
+            header, body, _, _ = _split_log_record(
+                line, path.name, number, allow_missing_final_bar=number == len(lines),
+            )
+        except Epro2Error as exc:
+            raise Eprj3BindingError(f"An EPRJ3 record at line {number} is malformed: {exc}") from exc
+        parsed_rows[number] = (header, body)
+        if header["type"] == "DELETE_DOC":
+            raise Eprj3BindingError("EPRJ3 document-deletion semantics are not verified for library binding.")
+        if not isinstance(body, dict) and body != "":
+            raise Eprj3BindingError(f"An EPRJ3 record at line {number} has no object payload.")
         if header["type"] == "DOCHEAD":
             if current is not None:
                 groups.append(current)
-            doc_type = body.get("docType")
-            doc_uuid = body.get("uuid")
+            doc_type = body.get("docType") if isinstance(body, dict) else None
+            doc_uuid = body.get("uuid") if isinstance(body, dict) else None
             if not isinstance(doc_type, str) or not doc_type or not isinstance(doc_uuid, str) or not doc_uuid:
                 raise Eprj3BindingError("A DOCHEAD record lacks an exact document type or UUID.")
+            identity = (doc_type, doc_uuid)
+            needs_replay = needs_replay or identity in seen_documents
+            seen_documents.add(identity)
+            seen_records = set()
             current = {"doc_type": doc_type, "uuid": doc_uuid, "records": [(header, body)]}
         elif current is None:
             raise Eprj3BindingError("A design file begins with a record before its first DOCHEAD.")
         else:
+            # Legacy stateless snapshots may omit record IDs/tickets. They are
+            # preserved as-is; any actual history must pass the native resolver.
+            if header.get("id") is not None or header["type"] == "META":
+                key = (header["type"], json.dumps(header.get("id"), sort_keys=True))
+                needs_replay = needs_replay or key in seen_records
+                seen_records.add(key)
+            needs_replay = needs_replay or body == ""
             current["records"].append((header, body))
     if current is not None:
         groups.append(current)
     if not groups:
         raise Eprj3BindingError("A design file contains no documents.")
-    return groups
+    if not needs_replay:
+        return groups
+    try:
+        documents, deletions, _ = _document_records(
+            raw, path.name, reject_ambiguous_conflicts=True,
+        )
+    except Epro2Error as exc:
+        raise Eprj3BindingError(f"EPRJ3 native history cannot be resolved exactly: {exc}") from exc
+    if deletions:
+        raise Eprj3BindingError("EPRJ3 document-deletion semantics are not verified for library binding.")
+    # Preserve each winning original header, including unknown native fields,
+    # rather than rebuilding it from the resolver's normalized inventory.
+    return [
+        {
+            "doc_type": document["doc_type"],
+            "uuid": document["uuid"],
+            "records": [parsed_rows[document["header_evidence"]["line"]]] + [
+                parsed_rows[record["evidence"]["line"]] for record in document["records"]
+            ],
+        }
+        for document in documents
+    ]
 
 
 def _first_meta(group: dict[str, Any]) -> dict[str, Any]:

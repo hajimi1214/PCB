@@ -903,7 +903,7 @@ def _placement_iteration_geometry_work_per_optimizer_pass(
         1 + math.ceil(math.log2(max(2, total_copper_vertex_count)))
     )
 
-    component_work = []
+    component_work = {}
     for component_id, component in components_by_id.items():
         if component.locked:
             continue
@@ -938,21 +938,99 @@ def _placement_iteration_geometry_work_per_optimizer_pass(
             moving_primitive_count * fixed_surface_hole_count
             + moving_vertex_count * fixed_surface_hole_count
         )
-        component_work.append(work)
+        component_work[component_id] = work
 
-    component_work.sort(reverse=True)
     if not component_work:
         return 0, 0
-    single_move_work = component_work[0]
+    ordered_component_work = sorted(component_work.values(), reverse=True)
+    single_move_work = ordered_component_work[0]
     proposal_work = single_move_work
     if config.coordinated_move_probability > 0 and len(component_work) > 1:
-        coordinated_work = component_work[0] + component_work[1]
+        from tools.placement_engine import _coordinated_move_groups
+
+        # Retain the previous conservative two-component bound and cover every
+        # explicit hard-near group or transitive closure proposed by the optimizer.
+        coordinated_work = max(
+            (sum(component_work[component.component_id] for component in group)
+             for group in _coordinated_move_groups(problem)),
+            default=0,
+        )
+        coordinated_work = max(coordinated_work, sum(ordered_component_work[:2]))
         proposal_work = max(single_move_work, coordinated_work)
 
     if proposal_work > limit:
         return limit + 1, proposal_work
     iteration_total = min(limit + 1, proposal_work * total_iterations_per_pass)
     return iteration_total, proposal_work
+
+
+def _placement_relation_work_per_proposal_and_full_score(
+    problem: Any, config: Any,
+) -> tuple[int, int]:
+    """Bound relation member visits/pair work, without deduplicating repeated rules.
+
+    Each moved component runs the incremental hard-relation scan, followed by a
+    whole-candidate hard-relation recheck and (at most) one soft-objective score.
+    A full score instead checks all hard relations once and scores soft rules.
+    Count both pair evaluation and the equivalent slice construction used by the
+    hard checker and independent evaluator. Known hard-near groups are not a
+    shortcut around any of these scans, including relations to locked members.
+    """
+    relation_count = len(problem.relations)
+    if not relation_count:
+        return 0, 0
+    component_work = {
+        component.component_id: relation_count
+        for component in problem.components if not component.locked
+    }
+    hard_recheck_work = relation_count
+    full_hard_work = relation_count
+    # The optimizer separately traverses soft near and soft same-side rules.
+    soft_score_work = 2 * relation_count
+    for relation in problem.relations:
+        member_count = len(relation.components)
+        pair_work = member_count * (member_count - 1) // 2
+        if relation.hard:
+            # Tuple-membership tests in each incremental scan and the complete
+            # recheck's moved-set intersection both visit up to every member.
+            for component_id in component_work:
+                component_work[component_id] += member_count
+            hard_recheck_work += member_count
+            if relation.status == "unknown":
+                continue
+            kernel_work = 2 * pair_work if relation.kind == "near" else member_count
+            full_hard_work += member_count + kernel_work
+            hard_recheck_work += member_count + kernel_work
+            for component_id in relation.components:
+                if component_id in component_work:
+                    # Build other_ids, test subset membership and gather poses.
+                    # Charge the full kernel even when a group move lets that
+                    # incremental check defer to the whole-candidate recheck.
+                    component_work[component_id] += 3 * member_count + kernel_work
+        elif relation.kind == "near":
+            soft_score_work += member_count
+            if relation.pad_groups:
+                left_count, right_count = map(len, relation.pad_groups)
+                soft_score_work += left_count + right_count + left_count * right_count
+            else:
+                soft_score_work += 2 * pair_work
+        else:
+            # Both the optimizer's pose gathering and its side-set construction.
+            soft_score_work += 2 * member_count
+
+    full_score_work = full_hard_work + soft_score_work
+    if not component_work:
+        return 0, full_score_work
+    incremental_work = max(component_work.values())
+    if config.coordinated_move_probability > 0 and len(component_work) > 1:
+        from tools.placement_engine import _coordinated_move_groups
+
+        incremental_work = max(incremental_work, max(
+            (sum(component_work[component.component_id] for component in group)
+             for group in _coordinated_move_groups(problem)),
+            default=0,
+        ))
+    return incremental_work + hard_recheck_work + soft_score_work, full_score_work
 
 
 def _placement_bbox_cell_score_work(
@@ -1277,12 +1355,17 @@ class PcbMcpServer:
             raise ToolError("Normalized placement input exceeds the per-score bbox congestion cell limit.")
         if bbox_cell_score_work > MAX_PLACEMENT_BBOX_CELL_SCORE_WORK:
             raise ToolError("Normalized placement input exceeds the bbox congestion score-call budget.")
-        # The general linear proposal-work allowance is pass-scoped as well.
+        # Relation arity, repeated declarations and every possible moved group
+        # determine relation work; a rule count alone misses quadratic kernels.
+        relation_proposal_work, relation_full_score_work = (
+            _placement_relation_work_per_proposal_and_full_score(problem, optimizer_config)
+        )
+        # The remaining general linear proposal-work allowance is pass-scoped.
         model_work_per_iteration = sum(
             structure[key]
             for key in (
-                "components", "pads", "nets", "endpoints", "relations", "keepouts",
-                "edge_anchors", "differential_pairs", "polygon_vertices", "pad_group_pair_work",
+                "components", "pads", "nets", "endpoints", "keepouts",
+                "edge_anchors", "differential_pairs", "polygon_vertices",
             )
         )
         archive_comparison_work = total_iterations_per_pass * (
@@ -1299,10 +1382,19 @@ class PcbMcpServer:
         iteration_work_per_pass = (
             (total_iterations_per_pass + archive_score_calls_per_pass)
             * model_work_per_iteration
+            + total_iterations_per_pass * relation_proposal_work
+            # Initial state, scalar baseline and final selection are full scores
+            # in addition to the retained archive entries scored per candidate.
+            + (archive_score_calls_per_pass + 3 * optimizer_config.candidate_count)
+            * relation_full_score_work
             + archive_comparison_work
             + archive_trimming_work
         )
-        full_pipeline_iteration_work = iteration_work_per_pass * OPTIMIZER_PIPELINE_PASS_COUNT
+        full_pipeline_iteration_work = (
+            iteration_work_per_pass * OPTIMIZER_PIPELINE_PASS_COUNT
+            # Independent geometry and quality each recheck their relation kind.
+            + optimizer_config.candidate_count * relation_full_score_work
+        )
         full_pipeline_iteration_work_limit = (
             MAX_PLACEMENT_ITERATION_WORK_PER_OPTIMIZER_PASS * OPTIMIZER_PIPELINE_PASS_COUNT
         )

@@ -12,6 +12,115 @@ from tools.eprj3_schematic_bindings import (
 
 
 class Eprj3SchematicBindingsTests(unittest.TestCase):
+    def test_native_history_replays_max_ticket_and_both_tombstone_encodings(self):
+        rows = [
+            _record("DOCHEAD", {"docType": "DEVICE", "uuid": "device-1", "client": "z"}, ticket=1),
+            _record("META", {"title": "stale"}, id="META", ticket=1),
+            _record("ATTR", {"value": "deleted"}, id="gone-bare", ticket=2),
+            _record("ATTR", {"value": "deleted"}, id="gone-json", ticket=2),
+            _record("DOCHEAD", {"docType": "DEVICE", "uuid": "device-1", "client": "a"}, ticket=5),
+            _record("META", {"title": "current"}, id="META", ticket=5, firstTicket=1),
+            _record("ATTR", "", id="gone-json", ticket=9),
+        ]
+        text = "\n".join(_serialize(row) for row in rows)
+        text += '\n{"type":"ATTR","id":"gone-bare","ticket":9}|||\n'
+        # A stale update can arrive later in the log; ticket order must still win.
+        text += _serialize(_record("ATTR", {"value": "late stale"}, id="gone-bare", ticket=3))
+
+        groups = _parse_groups_text(text)
+
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0]["records"][0][1]["client"], "a")
+        self.assertEqual(len(groups[0]["records"]), 2)
+        header, body = groups[0]["records"][1]
+        self.assertEqual(body, {"title": "current"})
+        self.assertEqual(header["firstTicket"], 1)
+
+    def test_native_history_equal_ticket_resolves_by_document_client(self):
+        rows = [
+            _record("DOCHEAD", {"docType": "DEVICE", "uuid": "device-1", "client": "a"}, ticket=1),
+            _record("META", {"title": "winner"}, id="META", ticket=4),
+            _record("DOCHEAD", {"docType": "DEVICE", "uuid": "device-1", "client": "z"}, ticket=1),
+            _record("META", {"title": "loser"}, id="META", ticket=4),
+        ]
+        groups = _parse_groups_text("\n".join(_serialize(row) for row in rows))
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0]["records"][1][1]["title"], "winner")
+
+    def test_native_history_rejects_ambiguous_same_ticket_and_client(self):
+        rows = [
+            _record("DOCHEAD", {"docType": "DEVICE", "uuid": "device-1", "client": "a"}, ticket=1),
+            _record("META", {"title": "first"}, id="META", ticket=4),
+            _record("META", {"title": "different"}, id="META", ticket=4),
+        ]
+        with self.assertRaisesRegex(Eprj3BindingError, "ambiguous equal ticket/client"):
+            _parse_groups_text("\n".join(_serialize(row) for row in rows))
+
+    def test_native_history_rejects_ambiguous_document_header(self):
+        rows = [
+            _record("DOCHEAD", {"docType": "DEVICE", "uuid": "device-1", "client": "a", "version": "first"}, ticket=1),
+            _record("META", {"title": "same"}, id="META", ticket=4),
+            _record("DOCHEAD", {"docType": "DEVICE", "uuid": "device-1", "client": "a", "version": "different"}, ticket=1),
+            _record("META", {"title": "same"}, id="META", ticket=4),
+        ]
+        with self.assertRaisesRegex(Eprj3BindingError, "ambiguous document header"):
+            _parse_groups_text("\n".join(_serialize(row) for row in rows))
+
+    def test_native_history_rejects_missing_ticket_and_document_deletion(self):
+        for row, message in (
+            (_record("META", {}, id="META"), "ticket must be numeric"),
+            (_record("DELETE_DOC", {}, id="delete", ticket=3), "document-deletion semantics"),
+        ):
+            rows = [
+                _record("DOCHEAD", {"docType": "DEVICE", "uuid": "device-1"}, ticket=1),
+                _record("META", {"title": "first"}, id="META", ticket=1),
+                row,
+            ]
+            with self.subTest(row=row), self.assertRaisesRegex(Eprj3BindingError, message):
+                _parse_groups_text("\n".join(_serialize(item) for item in rows))
+
+    def test_snapshot_delimiters_inside_header_and_payload_are_not_split(self):
+        rows = [
+            _dochead("DEVICE", "device-1"),
+            _record("META", {"title": "value||inside"}, id="header||inside"),
+        ]
+        groups = _parse_groups_text("\ufeff" + "\n".join(_serialize(row) for row in rows))
+        self.assertEqual(groups[0]["records"][1][0]["id"], "header||inside")
+        self.assertEqual(groups[0]["records"][1][1]["title"], "value||inside")
+
+    def test_binding_reads_replayed_source_without_mutating_input_logs(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            schematic = root / "schematic.eprj3"
+            source = root / "reference.eprj3"
+            output = root / "bound.eprj3"
+            _write_schematic_project(schematic)
+            _write_reference_project(source)
+            pcb_path = next(source.rglob("*.epcb2"))
+            native_rows = []
+            for index, line in enumerate(pcb_path.read_text(encoding="utf-8").splitlines(), start=1):
+                header_text, body_text = line.split("||", 1)
+                header, body = json.loads(header_text), json.loads(body_text[:-1])
+                header["ticket"] = index
+                header.setdefault("id", "META" if header["type"] == "META" else f"record-{index}")
+                native_rows.append({"header": header, "body": body})
+            native_rows.extend([
+                _record("COMPONENT", {"attrs": {}}, id="deleted-component", ticket=100),
+                _attribute("deleted-component", "Designator", "DELETED"),
+                _record("COMPONENT", "", id="deleted-component", ticket=102),
+            ])
+            native_rows[-2]["header"].update({"id": "deleted-designator", "ticket": 101})
+            pcb_path.write_text("\n".join(_serialize(row) for row in native_rows), encoding="utf-8")
+            before = pcb_path.read_bytes()
+
+            result = bind_source_footprints_into_schematic_project(
+                schematic, source, output, pcb_excluded_nonphysical_designators=["J2"],
+            )
+
+            self.assertEqual(result["bound_component_count"], 1)
+            self.assertEqual(pcb_path.read_bytes(), before)
+            self.assertFalse(list(output.rglob("*.epcb2")))
+
     def test_reused_device_footprint_pair_uses_its_own_clone_after_another_pair(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
@@ -276,6 +385,13 @@ def _component_rows_by_reference(page_group: dict) -> dict[str, dict]:
         for component_id, values in attributes.items()
         if component_id in components and values.get("Designator")
     }
+
+
+def _parse_groups_text(text: str) -> list[dict]:
+    with tempfile.TemporaryDirectory() as temporary_directory:
+        path = Path(temporary_directory) / "fixture.esch2"
+        path.write_text(text, encoding="utf-8")
+        return _parse_document_groups(path)
 
 
 def _write_reference_project(project_root: Path) -> None:

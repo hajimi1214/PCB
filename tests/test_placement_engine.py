@@ -40,6 +40,7 @@ from tools.placement_engine import (
     _anneal,
     _advance_anneal,
     _start_anneal,
+    _coordinated_move_groups,
     _candidate_digest,
     _candidate_order,
     _candidate_pareto_fronts,
@@ -139,6 +140,48 @@ def through_hole_rule_problem(drill_diameter_mm: float, *, plated: bool | None =
         *u1.pads[1:],
     ))
     return replace(problem, geometries=geometries, minimum_through_hole_diameter_mm=0.25)
+
+
+def hard_near_group_problem():
+    """Three movable parts only share nets with a fourth, locked component."""
+    base = test_problem()
+    poses = {
+        "c-a": Pose(2, 2, 0, "top"),
+        "c-b": Pose(4, 2, 0, "top"),
+        "c-c": Pose(3, 4, 0, "top"),
+        "c-d": Pose(16, 3, 0, "top"),
+    }
+    components = []
+    geometries = {}
+    for name in "abcd":
+        component_id = f"c-{name}"
+        pads = tuple(
+            Pad(f"{name}-{index + 1}", str(index + 1), f"n-{net_name}",
+                0.25 + index * 0.2, 0.5, 0.1, 0.1, "rect", evidence("observed", "group-footprint"))
+            for index, net_name in enumerate("abc" if name == "d" else name)
+        )
+        geometries[f"g-{name}"] = FootprintGeometry(
+            f"g-{name}", f"fp-{name}", rectangle(1, 1), pads,
+            "observed", evidence("observed", "group-footprint"),
+        )
+        components.append(Component(
+            component_id, name.upper(), f"dev-{name}", f"fp-{name}", f"g-{name}",
+            name == "d", (0,), "top", fixed_pose=poses[component_id] if name == "d" else None,
+            evidence=evidence("observed", "group-netlist"),
+        ))
+    nets = tuple(
+        Net(f"n-{name}", ((f"c-{name}", f"{name}-1"), ("c-d", f"d-{index + 1}")),
+            1.0, "observed", evidence("observed", "group-netlist"))
+        for index, name in enumerate("abc")
+    )
+    relation = Relation(
+        "rigid-near-group", "near", ("c-a", "c-b", "c-c"), math.sqrt(5), True,
+        "user", evidence("user", "relative-placement-requirement"),
+    )
+    return replace(
+        base, board_outline=rectangle(20, 10), components=tuple(components),
+        geometries=geometries, nets=nets, relations=(relation,), minimum_component_gap_mm=0.1,
+    ), poses
 
 
 def bound_mounting_hole_problem() -> PlacementProblem:
@@ -700,9 +743,9 @@ class PlacementEngineTests(unittest.TestCase):
             [candidate["candidate_id"] for candidate in first["candidates"]],
             [candidate["candidate_id"] for candidate in independent_quality["candidates"]],
         )
-        self.assertTrue(all(candidate["algorithm"] == "constructive-grid+simulated-annealing-v10"
+        self.assertTrue(all(candidate["algorithm"] == "constructive-grid+simulated-annealing-v11"
                             for candidate in first["candidates"]))
-        self.assertEqual(first["engine_version"], "0.3.26")
+        self.assertEqual(first["engine_version"], "0.3.27")
         self.assertEqual(first["search_archive"]["capacity_per_seed"], 16)
         self.assertTrue(all(
             row["retained_count"] >= 1
@@ -1009,7 +1052,9 @@ class PlacementEngineTests(unittest.TestCase):
             coordinated_move_probability=0.0,
         )
 
-        with patch("tools.placement_engine.ENGINE_VERSION", "0.3.11"):
+        with patch("tools.placement_engine.ENGINE_VERSION", "0.3.11"), patch(
+            "tools.placement_engine.ALGORITHM_ID", "constructive-grid+simulated-annealing-v10"
+        ):
             result = optimize_placement(problem, config)
 
         digest = hashlib.sha256(
@@ -1128,6 +1173,162 @@ class PlacementEngineTests(unittest.TestCase):
         self.assertEqual(state.diagnostics["coordinated_accepted_move_count"], 0)
         self.assertEqual(state.diagnostics["coordinated_rejected_move_count"], 1)
         self.assertEqual(state.diagnostics["coordinated_geometry_rejected_move_count"], 1)
+
+    def test_hard_near_group_can_translate_without_direct_mutual_nets(self):
+        problem, initial = hard_near_group_problem()
+        problem.validate()
+        config = OptimizerConfig(
+            candidate_count=1, iterations_per_candidate=1,
+            edge_clearance_mm=0, coordinated_move_probability=1.0,
+        )
+
+        class GroupTranslationRandom:
+            def __init__(self):
+                self.offsets = iter((1.0, 0.0))
+
+            def random(self):
+                return 0.0
+
+            def choice(self, groups):
+                return next(group for group in groups if len(group) == 3)
+
+            def gauss(self, _mean, _scale):
+                return next(self.offsets)
+
+        # Moving only the first two parts by this same delta violates the third part's near limit.
+        partial = dict(initial)
+        for component_id in ("c-a", "c-b"):
+            pose = partial[component_id]
+            partial[component_id] = replace(pose, x_mm=pose.x_mm + 1.0)
+        self.assertTrue(any(row.code == "hard_near_relation" for row in hard_violations(problem, partial)))
+        before, violations = score_candidate(problem, initial, config)
+        self.assertEqual(violations, ())
+        state = _start_anneal(problem, initial, config, GroupTranslationRandom())
+
+        _advance_anneal(problem, config, state, 1)
+
+        after, violations = score_candidate(problem, state.current, config)
+        self.assertEqual(violations, ())
+        self.assertLess(after.objective_vector["weighted_hpwl_mm"], before.objective_vector["weighted_hpwl_mm"])
+        self.assertEqual(state.diagnostics["coordinated_accepted_move_count"], 1)
+        self.assertEqual(state.current["c-d"], initial["c-d"])
+        for component_id in ("c-a", "c-b", "c-c"):
+            self.assertEqual(state.current[component_id], replace(initial[component_id], x_mm=initial[component_id].x_mm + 1))
+
+    def test_hard_near_group_inventory_includes_transitive_closures(self):
+        problem, _initial = hard_near_group_problem()
+        template = problem.relations[0]
+        problem = replace(problem, relations=(
+            replace(template, relation_id="ab", components=("c-a", "c-b")),
+            replace(template, relation_id="bc", components=("c-b", "c-c")),
+        ))
+
+        groups = _coordinated_move_groups(problem)
+        reordered = replace(problem, components=tuple(reversed(problem.components)), relations=tuple(
+            replace(relation, components=tuple(reversed(relation.components)))
+            for relation in reversed(problem.relations)
+        ))
+
+        identities = lambda rows: tuple(tuple(item.component_id for item in group) for group in rows)
+        self.assertEqual(identities(groups), (("c-a", "c-b"), ("c-a", "c-b", "c-c"), ("c-b", "c-c")))
+        self.assertEqual(identities(groups), identities(_coordinated_move_groups(reordered)))
+
+    def test_near_group_inventory_does_not_promote_unknown_soft_or_side_relations(self):
+        problem, _initial = hard_near_group_problem()
+        template = problem.relations[0]
+        relations = (
+            replace(template, status="unknown", evidence=evidence("unknown", "pending-rule")),
+            replace(template, hard=False),
+            replace(template, kind="same_side"),
+        )
+        for relation in relations:
+            with self.subTest(hard=relation.hard, status=relation.status, kind=relation.kind):
+                self.assertEqual(_coordinated_move_groups(replace(problem, relations=(relation,))), ())
+
+    def test_hard_near_group_never_moves_locked_member_or_bypasses_external_relation(self):
+        problem, initial = hard_near_group_problem()
+        problem = replace(problem, relations=(*problem.relations, Relation(
+            "group-to-locked-part", "near", ("c-a", "c-d"), math.sqrt(197), True,
+            "user", evidence("user", "fixed-connector-locality"),
+        )))
+        config = OptimizerConfig(candidate_count=1, iterations_per_candidate=1,
+                                 edge_clearance_mm=0, coordinated_move_probability=1.0)
+
+        class AwayFromLockedRandom:
+            def __init__(self):
+                self.offsets = iter((-1.0, 0.0))
+
+            def random(self):
+                return 0.0
+
+            def choice(self, groups):
+                return next(group for group in groups if len(group) == 3)
+
+            def gauss(self, _mean, _scale):
+                return next(self.offsets)
+
+        state = _start_anneal(problem, initial, config, AwayFromLockedRandom())
+        self.assertFalse(any(component.locked for group in state.coordinated_groups for component in group))
+        self.assertEqual(hard_violations(problem, initial), ())
+
+        _advance_anneal(problem, config, state, 1)
+
+        self.assertEqual(state.current, initial)
+        self.assertEqual(state.diagnostics["coordinated_hard_relation_rejected_move_count"], 1)
+        self.assertEqual(state.diagnostics["coordinated_rejected_move_count"], 1)
+        self.assertEqual(state.diagnostics["scored_move_count"], 0)
+
+    def test_hard_near_group_translation_rejects_boundary_without_partial_move(self):
+        problem, initial = hard_near_group_problem()
+        config = OptimizerConfig(candidate_count=1, iterations_per_candidate=1,
+                                 edge_clearance_mm=0, coordinated_move_probability=1.0)
+
+        class OutsideBoardRandom:
+            def __init__(self):
+                self.offsets = iter((0.0, 8.0))
+
+            def random(self):
+                return 0.0
+
+            def choice(self, groups):
+                return next(group for group in groups if len(group) == 3)
+
+            def gauss(self, _mean, _scale):
+                return next(self.offsets)
+
+        state = _start_anneal(problem, initial, config, OutsideBoardRandom())
+
+        _advance_anneal(problem, config, state, 1)
+
+        self.assertEqual(state.current, initial)
+        self.assertEqual(state.best, initial)
+        self.assertEqual(state.diagnostics["coordinated_geometry_rejected_move_count"], 1)
+        self.assertEqual(state.diagnostics["coordinated_rejected_move_count"], 1)
+        self.assertEqual(state.diagnostics["scored_move_count"], 0)
+
+    def test_hard_near_group_segmented_search_is_deterministic_and_keeps_full_hard_gates(self):
+        problem, initial = hard_near_group_problem()
+        problem = replace(problem, hard_rules_verified=False,
+                          hard_rules_evidence=evidence("unknown", "unsigned-rule-pack"),
+                          unknown_hard_constraints=("Target stackup not confirmed",))
+        config = OptimizerConfig(candidate_count=1, iterations_per_candidate=60,
+                                 edge_clearance_mm=0, coordinated_move_probability=0.8,
+                                 exploratory_only=True)
+        continuous = _start_anneal(problem, initial, config, random.Random(47))
+        segmented = _start_anneal(problem, initial, config, random.Random(47))
+
+        _advance_anneal(problem, config, continuous, 60)
+        for steps in (17, 11, 32):
+            _advance_anneal(problem, config, segmented, steps)
+
+        self.assertEqual(continuous.current, segmented.current)
+        self.assertEqual(continuous.best, segmented.best)
+        self.assertEqual(continuous.diagnostics, segmented.diagnostics)
+        self.assertEqual(continuous.pareto_archive, segmented.pareto_archive)
+        self.assertGreater(continuous.diagnostics["coordinated_accepted_move_count"], 0)
+        score, violations = score_candidate(problem, continuous.best, config)
+        self.assertEqual(score.hard_violation_count, 2)
+        self.assertEqual({row.code for row in violations}, {"unverified_hard_rules", "unknown_hard_constraint"})
 
     def test_segmented_anneal_matches_one_continuous_run(self):
         problem = test_problem()

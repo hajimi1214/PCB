@@ -808,6 +808,262 @@ class MpcServerTests(unittest.TestCase):
                 self.server.call_tool({"name": "pcb_placement_run", "arguments": arguments})
         run_pipeline.assert_not_called()
 
+    def test_placement_geometry_budget_covers_entire_hard_near_group(self):
+        from dataclasses import replace
+        from tests.test_placement_engine import hard_near_group_problem
+        from tools.placement_engine import OptimizerConfig
+
+        problem, _initial = hard_near_group_problem()
+        config = OptimizerConfig(candidate_count=1, iterations_per_candidate=10,
+                                 coordinated_move_probability=1.0)
+        single_total, single_proposal = pcb_mcp._placement_iteration_geometry_work_per_optimizer_pass(
+            problem, replace(config, coordinated_move_probability=0.0), 10,
+        )
+        group_total, group_proposal = pcb_mcp._placement_iteration_geometry_work_per_optimizer_pass(
+            problem, config, 10,
+        )
+
+        self.assertEqual(group_proposal, 3 * single_proposal)
+        self.assertEqual(group_total, 3 * single_total)
+        self.assertEqual(group_total, 10 * group_proposal)
+
+    def test_placement_tool_rejects_group_work_that_old_pair_bound_would_allow(self):
+        from dataclasses import asdict, replace
+        from tests.test_placement_engine import Relation, evidence
+
+        analysis = self.root / "local" / "board-challenges" / "analysis"
+        analysis.mkdir(parents=True)
+        payload = payload_from_problem()
+        relation = Relation(
+            "all-components-near", "near",
+            tuple(component["component_id"] for component in payload["components"]),
+            100.0, True, "user", evidence("user", "near-group-budget-fixture"),
+        )
+        payload["constraints"]["relations"] = [asdict(relation)]
+        payload["optimizer"]["coordinated_move_probability"] = 1.0
+        path = analysis / "coordinated-group-budget.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        problem, config = read_problem(path)
+        _old_total, pair_proposal = pcb_mcp._placement_iteration_geometry_work_per_optimizer_pass(
+            replace(problem, relations=()), config, 2,
+        )
+        _new_total, group_proposal = pcb_mcp._placement_iteration_geometry_work_per_optimizer_pass(
+            problem, config, 2,
+        )
+        self.assertGreater(group_proposal, pair_proposal)
+        arguments = {
+            "input_path": "local/board-challenges/analysis/coordinated-group-budget.json",
+            "input_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "experiment_id": "mcp-coordinated-group-budget",
+            "hypothesis": "Account for every member of an atomic hard-near group proposal.",
+        }
+
+        with patch.object(pcb_mcp, "MAX_PLACEMENT_GEOMETRY_WORK_PER_PROPOSAL", pair_proposal), patch(
+            "tools.placement_pipeline.run_pipeline"
+        ) as run_pipeline:
+            with self.assertRaisesRegex(pcb_mcp.ToolError, "per-proposal geometry work limit"):
+                self.server.call_tool({"name": "pcb_placement_run", "arguments": arguments})
+        run_pipeline.assert_not_called()
+
+    def _relation_budget_payload(self, member_count=4, relation_count=1, *, hard=True, kind="near"):
+        payload = payload_from_problem()
+        geometry = payload["geometries"][0]
+        for pad in geometry["pads"]:
+            pad["net_id"] = None
+        component = payload["components"][0]
+        payload["components"] = [
+            {**component, "component_id": f"component-{index:03d}", "reference": f"U{index + 1}",
+             "allowed_rotations": [0], "functional_labels": []}
+            for index in range(member_count)
+        ]
+        payload["geometries"] = [geometry]
+        payload["nets"] = []
+        payload["board_outline_mm"] = [[0, 0], [160, 0], [160, 160], [0, 160]]
+        payload["constraints"]["relations"] = [
+            {"relation_id": f"repeated-rule-{index:03d}", "kind": kind,
+             "components": [row["component_id"] for row in payload["components"]],
+             "maximum_distance_mm": 1000.0, "hard": hard, "status": "observed",
+             "evidence": payload["outline_evidence"]}
+            for index in range(relation_count)
+        ]
+        payload["optimizer"].update(initial_grid_step_mm=20.0, coordinated_move_probability=0.0)
+        return payload
+
+    def _write_relation_budget_input(self, name, payload):
+        analysis = self.root / "local" / "board-challenges" / "analysis"
+        analysis.mkdir(parents=True, exist_ok=True)
+        path = analysis / f"{name}.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path, {
+            "input_path": f"local/board-challenges/analysis/{name}.json",
+            "input_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "experiment_id": f"mcp-{name}".lower().replace("_", "-"),
+            "hypothesis": "Bound relation arity and each declared rule before optimizer execution.",
+        }
+
+    def test_relation_budget_covers_measured_hard_and_soft_pair_kernels(self):
+        from tools.placement_engine import Pose, _hard_relation_violations, score_candidate
+        import math
+
+        for hard in (True, False):
+            with self.subTest(hard=hard):
+                path, _arguments = self._write_relation_budget_input(
+                    f"measured-pairs-{hard}", self._relation_budget_payload(64, hard=hard),
+                )
+                problem, config = read_problem(path)
+                poses = {row.component_id: Pose(index, 10, 0, "top")
+                         for index, row in enumerate(problem.components)}
+                with patch("tools.placement_engine.math.hypot", wraps=math.hypot) as distance:
+                    if hard:
+                        _hard_relation_violations(problem, poses, set(poses))
+                    else:
+                        score_candidate(problem, poses, config, check_hard_constraints=False)
+                self.assertEqual(distance.call_count, 64 * 63 // 2)
+                proposal, full_score = pcb_mcp._placement_relation_work_per_proposal_and_full_score(
+                    problem, config,
+                )
+                self.assertGreaterEqual(proposal, distance.call_count)
+                self.assertGreaterEqual(full_score, distance.call_count)
+
+    def test_relation_budget_keeps_repeated_rules_and_counts_entire_movable_group(self):
+        from dataclasses import replace
+        from tools.placement_engine import Pose
+
+        path, _arguments = self._write_relation_budget_input("group-relations", self._relation_budget_payload())
+        problem, config = read_problem(path)
+        relation = problem.relations[0]
+        single, full_score = pcb_mcp._placement_relation_work_per_proposal_and_full_score(problem, config)
+        grouped, grouped_full = pcb_mcp._placement_relation_work_per_proposal_and_full_score(
+            problem, replace(config, coordinated_move_probability=1.0),
+        )
+        self.assertGreater(grouped, single)
+        self.assertEqual(grouped_full, full_score)
+        for probability in (0.0, 1.0):
+            configuration = replace(config, coordinated_move_probability=probability)
+            baseline = pcb_mcp._placement_relation_work_per_proposal_and_full_score(problem, configuration)
+            repeated = replace(problem, relations=tuple(
+                replace(relation, relation_id=f"same-members-{index}") for index in range(512)
+            ))
+            repeated.validate()
+            actual = pcb_mcp._placement_relation_work_per_proposal_and_full_score(repeated, configuration)
+            self.assertEqual(actual, tuple(value * 512 for value in baseline))
+        locked = replace(problem, components=(
+            replace(problem.components[0], locked=True, fixed_pose=Pose(2, 2, 0, "top")),
+            *problem.components[1:],
+        ))
+        locked_work, locked_full = pcb_mcp._placement_relation_work_per_proposal_and_full_score(
+            locked, replace(config, coordinated_move_probability=1.0),
+        )
+        self.assertGreater(locked_work, 0)
+        self.assertLess(locked_work, grouped)
+        self.assertEqual(locked_full, full_score)
+        all_locked = replace(problem, components=tuple(
+            replace(row, locked=True, fixed_pose=Pose(index, 2, 0, "top"))
+            for index, row in enumerate(problem.components)
+        ))
+        self.assertEqual(pcb_mcp._placement_relation_work_per_proposal_and_full_score(all_locked, config),
+                         (0, full_score))
+
+    def test_relation_budget_accounts_for_soft_pad_products_and_same_side_scans(self):
+        from dataclasses import replace
+        from tools.placement_engine import Net
+
+        path, _arguments = self._write_relation_budget_input("soft-relations", self._relation_budget_payload(hard=False))
+        problem, config = read_problem(path)
+        relation = problem.relations[0]
+        center_work = pcb_mcp._placement_relation_work_per_proposal_and_full_score(problem, config)
+        endpoints = tuple((row.component_id, pad.primitive_id) for row in problem.components
+                          for pad in problem.geometries[row.geometry_id].pads)
+        pad_relation = replace(relation, pad_groups=(endpoints[:4], endpoints[4:]), supporting_net_ids=("shared",))
+        pad_problem = replace(problem, relations=(pad_relation,),
+            geometries={key: replace(geometry, pads=tuple(replace(pad, net_id="shared") for pad in geometry.pads))
+                        for key, geometry in problem.geometries.items()},
+            nets=(Net("shared", endpoints, 1.0, "observed", relation.evidence),))
+        pad_problem.validate()
+        pad_work = pcb_mcp._placement_relation_work_per_proposal_and_full_score(
+            pad_problem, config,
+        )
+        self.assertGreater(pad_work[1], center_work[1])
+        self.assertGreaterEqual(pad_work[1], 4 * 4)
+        self.assertEqual(pad_work, pcb_mcp._placement_relation_work_per_proposal_and_full_score(
+            pad_problem, replace(config, relation_weight=0.0),
+        ))
+        unknown_soft = replace(relation, status="unknown",
+                               evidence=replace(relation.evidence, status="unknown"))
+        self.assertEqual(center_work, pcb_mcp._placement_relation_work_per_proposal_and_full_score(
+            replace(problem, relations=(unknown_soft,)), config,
+        ))
+        side_work = pcb_mcp._placement_relation_work_per_proposal_and_full_score(
+            replace(problem, relations=(replace(relation, kind="same_side"),)), config,
+        )
+        self.assertGreater(side_work[1], 2 * len(problem.components))
+        self.assertLess(side_work[1], center_work[1])
+
+    def test_placement_tool_rejects_high_arity_or_repeated_relations_at_existing_budget(self):
+        cases = (
+            ("hard-many-members", 64, 1, True, "near", 0.0),
+            ("soft-many-members", 64, 1, False, "near", 0.0),
+            ("hard-many-rules", 2, 512, True, "near", 0.0),
+            ("soft-many-rules", 2, 512, False, "near", 0.0),
+            ("hard-side-many-rules", 2, 512, True, "same_side", 0.0),
+            ("soft-side-many-rules", 2, 512, False, "same_side", 0.0),
+            ("hard-group-work", 64, 1, True, "near", 1.0),
+        )
+        for name, members, count, hard, kind, probability in cases:
+            with self.subTest(case=name):
+                payload = self._relation_budget_payload(members, count, hard=hard, kind=kind)
+                payload["optimizer"].update(iterations_per_candidate=2000,
+                                            coordinated_move_probability=probability)
+                _path, arguments = self._write_relation_budget_input(name, payload)
+                with patch("tools.placement_pipeline.run_pipeline") as run_pipeline:
+                    with self.assertRaisesRegex(pcb_mcp.ToolError, "MCP compute budget"):
+                        self.server.call_tool({"name": "pcb_placement_run", "arguments": arguments})
+                run_pipeline.assert_not_called()
+
+    def test_placement_tool_still_admits_normal_small_relations(self):
+        for hard in (True, False):
+            for kind in ("near", "same_side"):
+                with self.subTest(hard=hard, kind=kind):
+                    payload = self._relation_budget_payload(4, 2, hard=hard, kind=kind)
+                    payload["optimizer"].update(iterations_per_candidate=40, coordinated_move_probability=1.0)
+                    _path, arguments = self._write_relation_budget_input(f"normal-{hard}-{kind}", payload)
+                    pipeline_result = {"status": "pipeline_complete", "candidate_count": 1,
+                                       "hard_feasible_candidate_count": 0}
+                    with patch("tools.placement_pipeline.run_pipeline", return_value=pipeline_result) as run_pipeline:
+                        result = self.server.call_tool({"name": "pcb_placement_run", "arguments": arguments})["structuredContent"]
+                    run_pipeline.assert_called_once()
+                    self.assertFalse(result["eda_called"])
+                    self.assertEqual(result["candidate_count"], 1)
+
+    def test_relation_budget_still_counts_full_scores_when_every_component_is_locked(self):
+        payload = self._relation_budget_payload(64, 512)
+        for index, component in enumerate(payload["components"]):
+            component.update(locked=True, fixed_pose={
+                "x_mm": 1.0 + (index % 8) * 20, "y_mm": 1.0 + (index // 8) * 20,
+                "rotation": 0, "side": "top",
+            })
+        payload["optimizer"].update(iterations_per_candidate=1)
+        path, arguments = self._write_relation_budget_input("locked-full-scores", payload)
+        problem, config = read_problem(path)
+        proposal_work, full_score_work = pcb_mcp._placement_relation_work_per_proposal_and_full_score(problem, config)
+        self.assertEqual(proposal_work, 0)
+        self.assertGreater(full_score_work, 512 * 64 * 63 // 2)
+
+        with patch("tools.placement_pipeline.run_pipeline") as run_pipeline:
+            with self.assertRaisesRegex(pcb_mcp.ToolError, "MCP compute budget"):
+                self.server.call_tool({"name": "pcb_placement_run", "arguments": arguments})
+        run_pipeline.assert_not_called()
+
+    def test_relation_free_input_keeps_existing_iteration_limit_admission(self):
+        payload = payload_from_problem()
+        payload["optimizer"]["iterations_per_candidate"] = pcb_mcp.MAX_PLACEMENT_TOTAL_ITERATIONS
+        path, arguments = self._write_relation_budget_input("relation-free-max-iterations", payload)
+        problem, config = read_problem(path)
+        self.assertEqual(pcb_mcp._placement_relation_work_per_proposal_and_full_score(problem, config), (0, 0))
+        with patch("tools.placement_pipeline.run_pipeline", return_value={"status": "pipeline_complete"}) as run_pipeline:
+            self.server.call_tool({"name": "pcb_placement_run", "arguments": arguments})
+        run_pipeline.assert_called_once()
+
     def test_optimizer_pipeline_pass_count_covers_generation_and_origin_replay(self):
         self.assertEqual(pcb_mcp.OPTIMIZER_PIPELINE_PASS_COUNT, 2)
         self.assertEqual(

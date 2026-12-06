@@ -13,8 +13,8 @@ from typing import Any, Iterable, Mapping, Sequence
 
 
 ENGINE_ID = "pcb-placement-engine"
-ENGINE_VERSION = "0.3.26"
-ALGORITHM_ID = "constructive-grid+simulated-annealing-v10"
+ENGINE_VERSION = "0.3.27"
+ALGORITHM_ID = "constructive-grid+simulated-annealing-v11"
 ADAPTIVE_SEARCH_MODE = "adaptive_batches_v1"
 SUPPORTED_ROTATIONS = (0, 90, 180, 270)
 PARETO_ARCHIVE_CAPACITY = 16
@@ -1629,7 +1629,7 @@ class _AnnealState:
     best_scalar: float
     diagnostics: dict[str, int]
     mutable: tuple[Component, ...]
-    coordinated_pairs: tuple[tuple[Component, Component], ...]
+    coordinated_groups: tuple[tuple[Component, ...], ...]
     rng: random.Random
     pareto_archive: list[_ParetoArchiveEntry]
     pareto_archive_peak_size: int
@@ -1659,17 +1659,7 @@ def _start_anneal(
         "best_score_iteration": 0,
     }
     mutable = tuple(component for component in problem.components if not component.locked)
-    mutable_by_id = {component.component_id: component for component in mutable}
-    coordinated_pair_ids = {
-        tuple(sorted((first, second)))
-        for net in problem.nets
-        for first, second in combinations(sorted({component_id for component_id, _ in net.endpoints}), 2)
-        if first in mutable_by_id and second in mutable_by_id
-    }
-    coordinated_pairs = tuple(
-        (mutable_by_id[first], mutable_by_id[second])
-        for first, second in sorted(coordinated_pair_ids)
-    )
+    coordinated_groups = _coordinated_move_groups(problem)
     component_map = components_by_id(problem)
     current_polygons = {
         component_id: transform_polygon(
@@ -1680,12 +1670,53 @@ def _start_anneal(
     }
     state = _AnnealState(
         current, dict(current), current_polygons, scalar, scalar, diagnostics,
-        mutable, coordinated_pairs, rng, [], 0,
+        mutable, coordinated_groups, rng, [], 0,
     )
     archive_score = Score(0, score.objective_vector)
     _add_to_pareto_archive(state.pareto_archive, current, archive_score)
     state.pareto_archive_peak_size = len(state.pareto_archive)
     return state
+
+
+def _coordinated_move_groups(problem: PlacementProblem) -> tuple[tuple[Component, ...], ...]:
+    """Keep net pairs and add movable, known hard-near groups and their closures."""
+    mutable = {
+        component.component_id: component for component in problem.components if not component.locked
+    }
+    groups = {
+        tuple(sorted((first, second)))
+        for net in problem.nets
+        for first, second in combinations(sorted({component_id for component_id, _ in net.endpoints}), 2)
+        if first in mutable and second in mutable
+    }
+    neighbors: dict[str, set[str]] = {}
+    for relation in problem.relations:
+        if not relation.hard or relation.kind != "near" or relation.status == "unknown":
+            continue
+        members = tuple(sorted(relation.components))
+        if all(component_id in mutable for component_id in members):
+            groups.add(members)
+        # Include locked members in closure discovery, then reject that whole closure.
+        # Removing them first would incorrectly describe a partially fixed group as rigidly movable.
+        first, *others = members
+        neighbors.setdefault(first, set()).update(others)
+        for component_id in others:
+            neighbors.setdefault(component_id, set()).add(first)
+
+    unseen = set(neighbors)
+    while unseen:
+        pending = [min(unseen)]
+        connected = set()
+        while pending:
+            component_id = pending.pop()
+            if component_id in connected:
+                continue
+            connected.add(component_id)
+            pending.extend(neighbors[component_id] - connected)
+        unseen.difference_update(connected)
+        if len(connected) > 1 and connected.issubset(mutable):
+            groups.add(tuple(sorted(connected)))
+    return tuple(tuple(mutable[component_id] for component_id in group) for group in sorted(groups))
 
 
 def _advance_anneal(
@@ -1706,14 +1737,13 @@ def _advance_anneal(
         scale=max(config.grid_step_mm,(1.0-progress)*board_span*0.08)
         coordinated = (
             config.coordinated_move_probability > 0
-            and bool(state.coordinated_pairs)
+            and bool(state.coordinated_groups)
             and rng.random() < config.coordinated_move_probability
         )
         if coordinated:
             diagnostics["coordinated_proposed_move_count"] += 1
-            first, second = rng.choice(state.coordinated_pairs)
+            moved_components = rng.choice(state.coordinated_groups)
             delta_x, delta_y = rng.gauss(0, scale), rng.gauss(0, scale)
-            moved_components = (first, second)
             proposed_poses = {
                 component.component_id: Pose(
                     state.current[component.component_id].x_mm + delta_x,

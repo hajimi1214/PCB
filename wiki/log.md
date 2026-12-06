@@ -483,3 +483,11 @@ The source provenance verifier now reports an additive rule-coverage matrix. It 
 ## [2026-12-05] G1 audit | existing live Pad frame and crosswalk
 
 只读复核当前目标的G0 Pad读回及旧几何回执。J1同号 Pad中心只能形成部分候选配对，两个源custom Pad仍无被接受的Pro形状/所有权映射。电气连接器Pad几何不能代替有外部装配语义的机械基准。此前J1 fit与方向回执绑定其他project，排除在当前目标验收之外。没有新EDA动作或设计写入，global frame与通用Pin-to-Pad映射仍unknown。
+
+## [2026-12-06] G1 implementation | hard-near groups, exact reopen, and log replay
+
+v0.3.27增加已知hard-near组及传递闭包的整组平移，保留锁定成员、完整硬检查和原有二元组轨迹。3组固定合法初态的合成ablation均降低加权HPWL，6个结果独立几何及评分通过；自主greedy初始化失败同样保留，不将固定初态算作自主构造验收。来源认证的真实1×400兼容管线与旧版同seed的位姿、目标和搜索计数一致，但全局可行仍为0，保持recorded_no_promotion。
+
+修正保存重开复用session及末端路径/所有权漂移的误判风险，失败不晋升注册、不重放。附件触发的原生日志解析修正复用既有ticket/client/tombstone语义，严格拒绝歧义和未支持的文档删除；两份真实日志独立全量对照一致、源哈希未变。附件、案例清单和逐板审计仅存local。当前源码只读探测connected:false、session数0；没有真实候选布局写入、保存重开或G1通过证据。详见[G1报告](../docs/g1-placement-engine.md)。
+
+独立审查发现并修复原有关系元数工作量低估，重复规则、成对运算和锁定对象完整评分逐项计费，全部限额不变。合并验证：Python运行646项，645通过、1项环境跳过；JS 154项通过；168来源哈希通过，仓库错误0，测试期间代码哈希不变。回执保存在ignored local/g1-continuation-20261206/。

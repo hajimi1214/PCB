@@ -429,6 +429,28 @@ class DrawingTests(unittest.TestCase):
         self.assertEqual(len(result["open_attempts"]),1)
         self.client.invoke_script.assert_called_once()
 
+    def test_g0_fresh_reopen_rejects_reused_session_before_project_actions(self):
+        copy_id="a"*32;creation_id="b"*32
+        record={"copy_id":copy_id,"workspace_kind":"native_copy","project_uuid":"project-uuid",
+            "session_id":"old-session","source_board_name":"Source","source_pcb_uuid":"source-pcb",
+            "source_schematic_uuid":"source-sch"}
+        copy_path=self.service.base/"copies"/f"{copy_id}.json"
+        self.service.write(copy_path,record)
+        self.client._run_cli.side_effect=None
+        self.client._run_cli.return_value={"status":"ok","value":{"sessionId":"old-session"}}
+
+        with self.assertRaisesRegex(DrawingError,"reused the pre-save EDA session"):
+            self.service._verify_saved_board_in_fresh_session(
+                record,creation_id,"Layout","layout-pcb","layout-sch",{})
+
+        self.client.invoke_script.assert_not_called()
+        self.client.list_sessions.assert_not_called()
+        self.client._run_cli.assert_called_once()
+        receipt=json.loads((self.service.base/"board-creations"/f"{creation_id}.reopen.result.json").read_text())
+        self.assertEqual(receipt["status"],"verification_session_reused")
+        self.assertEqual(json.loads(copy_path.read_text()),record)
+        self.assertFalse((self.service.base/"board-creations"/f"{creation_id}.g0.complete.json").exists())
+
     def test_rp2040_import_validation_resume_requires_marker_receipt(self):
         fixture=self._prepare_rp2040_no_connect_resume_fixture()
         self.service.bound=Mock()
@@ -1997,8 +2019,8 @@ class DrawingTests(unittest.TestCase):
         self.client.invoke_script.assert_called_once()
         self.assertEqual(self.client.invoke_script.call_args.args[0],'set_test_board_copper_layers')
 
-    def test_saved_layout_reopen_verification_checks_layers_and_instance_connectivity(self):
-        copy_id='a'*32;project_uuid='b'*64;pcb_uuid='c'*16;schematic_uuid='d'*16
+    def _saved_layout_reopen_fixture(self,copy_id='a'*32):
+        project_uuid='b'*64;pcb_uuid='c'*16;schematic_uuid='d'*16
         copy_dir=self.service.base/'copies'/copy_id;copy_dir.mkdir(parents=True)
         native_path=copy_dir/'native.eprj3';native_path.write_text('{}',encoding='utf-8')
         record={'copy_id':copy_id,'workspace_kind':'native_copy','project_uuid':project_uuid,
@@ -2018,16 +2040,18 @@ class DrawingTests(unittest.TestCase):
             'verify':[{'sessionId':'verify-session','status':'alive','origin':'cli','headless':True,
                 'path':str(native_path)}],
         }
+        options={'opened_session_id':'verify-session','final_inventory_status':'ok'}
         cli_calls=[]
         def cli(args,_operation,**_kwargs):
             cli_calls.append(args)
             if args==['session','list']:
                 rows=session_rows['source'] if len([call for call in cli_calls if call==['session','list']])==1 else session_rows['verify']
-                return {'status':'ok','value':rows}
+                status='ok' if rows is session_rows['source'] else options['final_inventory_status']
+                return {'status':status,'value':rows}
             if args[:2]==['session','close']:
                 return {'status':'ok','value':{'status':'closed'}}
             if args[:1]==['open']:
-                return {'status':'ok','value':{'sessionId':'verify-session'}}
+                return {'status':'ok','value':{'sessionId':options['opened_session_id']}}
             raise AssertionError(args)
         self.client._run_cli.side_effect=cli
         layers=[{'id':1,'type':'SIGNAL','layerStatus':1},{'id':2,'type':'SIGNAL','layerStatus':1},
@@ -2055,7 +2079,12 @@ class DrawingTests(unittest.TestCase):
                     'value':{'ok':True,'project_uuid':project_uuid,'already_open':False}}
             raise AssertionError(action)
         self.client.invoke_script.side_effect=invoke
+        return {'copy_id':copy_id,'record':record,'native_path':native_path,'session_rows':session_rows,
+            'options':options,'cli_calls':cli_calls}
 
+    def test_saved_layout_reopen_verification_checks_layers_and_instance_connectivity(self):
+        fixture=self._saved_layout_reopen_fixture()
+        copy_id=fixture['copy_id'];cli_calls=fixture['cli_calls']
         result=self.service.verify_saved_layout_copy_fresh(copy_id,[1,2,15,16])
 
         self.assertEqual(result['status'],'independent_layout_reopen_verified')
@@ -2068,6 +2097,58 @@ class DrawingTests(unittest.TestCase):
         updated=json.loads((self.service.base/'copies'/f'{copy_id}.json').read_text())
         self.assertEqual(updated['session_id'],'verify-session')
         self.assertFalse(updated['layout_ready_for_placement'])
+
+    def test_saved_layout_reopen_rejects_reused_session(self):
+        fixture=self._saved_layout_reopen_fixture()
+        fixture['options']['opened_session_id']='source-session'
+
+        with self.assertRaisesRegex(DrawingError,'reused the pre-save EDA session'):
+            self.service.verify_saved_layout_copy_fresh(fixture['copy_id'],[1,2,15,16])
+
+        verifies=[call for call in self.client.invoke_script.call_args_list if call.args[0]=='verify_imported_board']
+        self.assertEqual(len(verifies),1)
+        self.assertEqual(len([call for call in fixture['cli_calls'] if call[:1]==['open']]),1)
+        receipts=list((self.service.base/'layouts').glob('*.layout-reopen.result.json'))
+        self.assertEqual(len(receipts),1)
+        receipt=json.loads(receipts[0].read_text())
+        self.assertEqual(receipt['status'],'layout_reopen_verification_failed')
+        self.assertTrue(receipt['old_session_closed'])
+        self.assertEqual(receipt['verification_session_id'],'source-session')
+        self.assertEqual(json.loads((self.service.base/'copies'/f"{fixture['copy_id']}.json").read_text()),
+            fixture['record'])
+
+    def test_saved_layout_reopen_rejects_final_session_drift_and_refuses_replay(self):
+        cases=('different_path','duplicate_path','old_still_alive','user_owned','unconfirmed_inventory')
+        for index,case in enumerate(cases,start=1):
+            with self.subTest(case=case):
+                fixture=self._saved_layout_reopen_fixture(f'{index:032x}')
+                row=fixture['session_rows']['verify'][0]
+                if case=='different_path':
+                    row['path']=str(fixture['native_path'].with_name('different.eprj3'))
+                elif case=='duplicate_path':
+                    fixture['session_rows']['verify'].append({**row,'sessionId':'other-session'})
+                elif case=='old_still_alive':
+                    fixture['session_rows']['verify'].append({**row,'sessionId':'source-session',
+                        'path':str(fixture['native_path'].with_name('different.eprj3'))})
+                elif case=='user_owned':
+                    row['origin']='user';row['headless']=False
+                else:
+                    fixture['options']['final_inventory_status']='unsupported'
+
+                with self.assertRaisesRegex(DrawingError,'session.*(after readback|confirmed after readback)'):
+                    self.service.verify_saved_layout_copy_fresh(fixture['copy_id'],[1,2,15,16])
+
+                registration=self.service.base/'copies'/f"{fixture['copy_id']}.json"
+                self.assertEqual(json.loads(registration.read_text()),fixture['record'])
+                count=len(fixture['cli_calls'])
+                with self.assertRaisesRegex(DrawingError,'uncertain or non-retryable'):
+                    self.service.verify_saved_layout_copy_fresh(fixture['copy_id'],[1,2,15,16])
+                self.assertEqual(len(fixture['cli_calls']),count)
+                receipts=[json.loads(path.read_text()) for path in
+                    (self.service.base/'layouts').glob('*.layout-reopen.result.json')]
+                receipt=next(item for item in receipts if item['copy_id']==fixture['copy_id'])
+                self.assertEqual(receipt['status'],'layout_reopen_verification_failed')
+                self.assertFalse(receipt['retry_allowed'])
 
     def test_saved_layout_reconciliation_adds_current_readback_without_replaying_import(self):
         copy_id='9'*32;project_uuid='8'*64;pcb_uuid='7'*16;schematic_uuid='6'*16

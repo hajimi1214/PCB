@@ -282,7 +282,9 @@ def _evidence(member: str, line: int, document: dict, header: dict) -> dict:
     }
 
 
-def _document_records(raw: bytes, member: str) -> tuple[list[dict], list[dict], list[str]]:
+def _document_records(
+    raw: bytes, member: str, *, reject_ambiguous_conflicts: bool = False,
+) -> tuple[list[dict], list[dict], list[str]]:
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -390,6 +392,12 @@ def _document_records(raw: bytes, member: str) -> tuple[list[dict], list[dict], 
             winner_header = max(header_ties, key=lambda h: h["sequence"])
         else:
             winner_header = max(headers, key=lambda h: h["sequence"])
+        competing_headers = header_ties if numeric_headers else headers
+        if (reject_ambiguous_conflicts and len(competing_headers) > 1 and
+                any(item["header"] != winner_header["header"] for item in competing_headers)):
+            raise Epro2Error(
+                f"{member}:{winner_header['evidence']['line']}: ambiguous document header history"
+            )
         document["header"] = winner_header["header"]
         document["header_evidence"] = winner_header["evidence"]
         document["client"] = winner_header["evidence"].get("client")
@@ -408,6 +416,10 @@ def _document_records(raw: bytes, member: str) -> tuple[list[dict], list[dict], 
                 tied = [r for r in tied if r["evidence"].get("client") == winner_client]
             winner = max(tied, key=lambda r: r["_sequence"])
             if len(tied) > 1 and any(r["body"] != winner["body"] for r in tied):
+                if reject_ambiguous_conflicts:
+                    raise Epro2Error(
+                        f"{member}:{winner['evidence']['line']}: ambiguous equal ticket/client record conflict"
+                    )
                 warnings.append(
                     f"{winner['evidence']['archive_member']}:{winner['evidence']['line']}: "
                     f"equal ticket/client conflict for {document['doc_type']} {winner['type']} {winner['id']!r}; "
