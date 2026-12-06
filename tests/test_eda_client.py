@@ -227,8 +227,13 @@ class EdaTransportTests(unittest.TestCase):
         self.assertEqual(normalized,args)
         self.assertIn("getDeviceFileByDeviceUuid",code)
         self.assertNotIn("saveFileToFileSystem",code)
+        project_only={**args,"scope":"project_only"}
+        _code,normalized_project_only,_=client._action_script("probe_device_package_by_uuid",project_only)
+        self.assertEqual(normalized_project_only,project_only)
         for invalid in ({**args,"expected_document_uuid":"d"*16},
-                        {**args,"device_uuid":"invalid"}):
+                        {**args,"device_uuid":"invalid"},
+                        {**args,"scope":"system"},
+                        {**args,"unexpected":"value"}):
             with self.subTest(invalid=invalid),self.assertRaises(EdaClientError):
                 client._action_script("probe_device_package_by_uuid",invalid)
 

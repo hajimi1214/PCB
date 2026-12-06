@@ -127,7 +127,8 @@ ACTION_ARGUMENTS = {
     "verify_component_library_bindings":{"expected_project_uuid":str,"expected_document_uuid":str,"pcb_uuid":str,"pairs":list},
     "capture_device_library_sources":{"expected_project_uuid":str,"expected_document_uuid":str,"pcb_uuid":str,
                                       "artifact_directory":str,"device_uuids":list},
-    "probe_device_package_by_uuid":{"expected_project_uuid":str,"expected_document_uuid":str,"pcb_uuid":str,"device_uuid":str},
+    "probe_device_package_by_uuid":{"expected_project_uuid":str,"expected_document_uuid":str,"pcb_uuid":str,"device_uuid":str,
+                                    "scope":str},
     "search_device_library_exact_names":{"expected_project_uuid":str,"expected_document_uuid":str,"pcb_uuid":str,
         "library_uuid":str,"queries":list},
     "create_exact_project_device":{"expected_project_uuid":str,"pcb_uuid":str,"source_device_uuid":str,
@@ -631,6 +632,8 @@ class EdaClient:
                     args.get("expected_document_uuid")!=args.get("pcb_uuid") or
                     not valid_uuid(args.get("pcb_uuid")) or not valid_uuid(args.get("device_uuid"))):
                 raise EdaClientError("Device package probe requires exact project, focused PCB, and Device UUIDs.")
+            if args.get("scope") not in (None,"project_only"):
+                raise EdaClientError("Device package probe scope must be project_only when specified.")
         if action=="create_exact_project_device":
             valid_uuid=lambda value:isinstance(value,str) and re.fullmatch(r"[0-9a-f]{8,64}",value,re.IGNORECASE)
             footprints=args.get("footprints")

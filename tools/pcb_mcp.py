@@ -16,6 +16,8 @@ import os
 import re
 import uuid
 import sys
+import zlib
+import zipfile
 from pathlib import Path, PureWindowsPath
 from typing import Any, BinaryIO
 from contextlib import redirect_stdout
@@ -226,8 +228,9 @@ _LIVE_TOOL_DEFS = (
         "schematic_uuid":dict(_IDENTITY),"page_uuid":dict(_IDENTITY)},
         "required":["session_id","expected_project_uuid","expected_document_uuid","pcb_uuid","board_name","schematic_uuid","page_uuid"],
         "additionalProperties":False}},
-    {"name":"pcb_eda_probe_device_package","description":"Read-only exact-UUID probe of a native JLCEDA Device package through documented library IDs. Persists hash-verified bytes only under ignored local/eda-snapshots and returns compact metadata. Creates or modifies no library/design objects and does not prove Pin-to-Pad mapping.",
-     "inputSchema":{"type":"object","properties":{**_LIVE_TARGET,"pcb_uuid":dict(_IDENTITY),"device_uuid":dict(_IDENTITY)},
+    {"name":"pcb_eda_probe_device_package","description":"Read-only exact-UUID probe of a native JLCEDA Device package through documented library IDs. Persists hash-verified bytes only under ignored local/eda-snapshots and returns compact metadata. Optional project_only scope uses one project-library selector. Creates or modifies no library/design objects and does not prove Pin-to-Pad mapping.",
+     "inputSchema":{"type":"object","properties":{**_LIVE_TARGET,"pcb_uuid":dict(_IDENTITY),"device_uuid":dict(_IDENTITY),
+         "scope":{"type":"string","enum":["project_only"]}},
          "required":["session_id","expected_project_uuid","expected_document_uuid","pcb_uuid","device_uuid"],"additionalProperties":False}},
     {"name":"pcb_eda_search_device_library_exact_names","description":"Read-only bounded search of one exact EDA library for Device names from an exact imported schematic inventory; returns exact-name result UUIDs and their Symbol/Footprint association identities. Search is fuzzy, results are filtered by exact returned name, and no library or design objects are modified.",
      "inputSchema":{"type":"object","properties":{**_LIVE_TARGET,"pcb_uuid":dict(_IDENTITY),"library_uuid":dict(_IDENTITY),
@@ -1094,6 +1097,93 @@ def _text_result(value: dict[str, Any]) -> dict[str, Any]:
     if len(serialized.encode("utf-8")) > MAX_TOOL_OUTPUT_BYTES:
         raise ToolError("Result exceeds the local MCP response limit. Narrow the search or inspect a smaller source set.")
     return {"content": [{"type": "text", "text": serialized}], "structuredContent": value}
+
+
+def _audit_device_package_uuid(raw: bytes, requested_uuid: str) -> dict[str, Any]:
+    """Confirm only a unique requested UUID in the observed bounded device2.json shape."""
+    result = {"status": "unknown", "exact_package_device_uuid_match": None,
+              "requested_device_uuid": requested_uuid, "reason_code": "unsupported_package"}
+    stream = io.BytesIO(raw)
+    if not zipfile.is_zipfile(stream):
+        return result
+
+    try:
+        with zipfile.ZipFile(stream) as archive:
+            members = archive.infolist()
+            if len(members) > 512:
+                result["reason_code"] = "member_limit_exceeded"
+                return result
+            if sum(member.file_size for member in members) > 64 * 1024 * 1024:
+                result["reason_code"] = "expanded_size_limit_exceeded"
+                return result
+            device_members = [member for member in members
+                              if member.filename.replace("\\", "/").rsplit("/", 1)[-1].casefold() == "device2.json"]
+            if len(device_members) != 1:
+                result["reason_code"] = "device_member_missing_or_ambiguous"
+                return result
+            member = device_members[0]
+            if member.file_size > 8 * 1024 * 1024:
+                result["reason_code"] = "device_member_size_limit_exceeded"
+                return result
+
+            def unique_object(pairs):
+                value = {}
+                for key, item in pairs:
+                    if key in value:
+                        raise ValueError("duplicate_json_key")
+                    value[key] = item
+                return value
+
+            payload = archive.read(member)
+    except (EOFError, OSError, RuntimeError, zlib.error, zipfile.BadZipFile, zipfile.LargeZipFile):
+        result["reason_code"] = "archive_read_failed"
+        return result
+
+    try:
+        document = json.loads(payload.decode("utf-8-sig"), object_pairs_hook=unique_object)
+    except (UnicodeError, json.JSONDecodeError, ValueError, RecursionError):
+        result["reason_code"] = "device_member_invalid_json"
+        return result
+
+    stack = [(document, 1)]
+    visited = 0
+    while stack:
+        value, depth = stack.pop()
+        visited += 1
+        if depth > 64 or visited > 200_000:
+            result["reason_code"] = "device_member_structure_limit_exceeded"
+            return result
+        if isinstance(value, dict):
+            if len(value) > 200_000 or len(stack) + len(value) > 200_000:
+                result["reason_code"] = "device_member_structure_limit_exceeded"
+                return result
+            stack.extend((item, depth + 1) for item in value.values())
+        elif isinstance(value, list):
+            if len(value) > 200_000 or len(stack) + len(value) > 200_000:
+                result["reason_code"] = "device_member_structure_limit_exceeded"
+                return result
+            stack.extend((item, depth + 1) for item in value)
+
+    devices = document.get("devices") if isinstance(document, dict) else None
+    if not isinstance(devices, dict):
+        result["reason_code"] = "devices_object_missing_or_invalid"
+        return result
+    matches = [(key, value) for key, value in devices.items()
+               if (isinstance(key, str) and key.casefold() == requested_uuid.casefold()) or
+               (isinstance(value, dict) and isinstance(value.get("uuid"), str) and
+                value["uuid"].casefold() == requested_uuid.casefold())]
+    if len(matches) != 1:
+        result["reason_code"] = "requested_uuid_not_uniquely_observed"
+        return result
+    key, record = matches[0]
+    embedded_uuid = record.get("uuid") if isinstance(record, dict) else None
+    if (not isinstance(key, str) or key.casefold() != requested_uuid.casefold() or
+            not isinstance(embedded_uuid, str) or embedded_uuid.casefold() != requested_uuid.casefold()):
+        result["reason_code"] = "device_key_and_record_uuid_do_not_match"
+        return result
+    return {"status": "observed", "exact_package_device_uuid_match": True,
+            "requested_device_uuid": requested_uuid, "device_map_key": key,
+            "record_device_uuid": embedded_uuid, "reason_code": "unique_key_and_record_uuid_match"}
 
 
 def _arguments(params: dict[str, Any]) -> dict[str, Any]:
@@ -2027,41 +2117,236 @@ class PcbMcpServer:
             "local_path":receipt_path.relative_to(self.root).as_posix()},"comparison_performed":False}
         return dict(result,value=summary)
 
+    def _write_project_only_package_probe_receipt(self, directory: Path, args: dict[str, Any],
+                                                  attempt_id: str, *, stage: str, status: str,
+                                                  result: Any = None, error_type: str | None = None,
+                                                  package_identity_audit: dict[str, Any] | None = None
+                                                  ) -> dict[str, Any]:
+        receipt = {
+            "schema_version": "jlc-device-package-project-only-probe-attempt/1",
+            "attempt_id": attempt_id,
+            "stage": stage,
+            "outcome_status": status,
+            "scope": "project_only",
+            "project_uuid": args["expected_project_uuid"],
+            "pcb_uuid": args["pcb_uuid"],
+            "device_uuid": args["device_uuid"],
+            "session_id_sha256": hashlib.sha256(args["session_id"].encode("utf-8")).hexdigest(),
+        }
+        if error_type is not None:
+            receipt["error_type"] = error_type[:64]
+        if package_identity_audit is not None:
+            receipt["package_identity_audit"] = package_identity_audit
+        if isinstance(result, dict):
+            transport_status = result.get("status")
+            if isinstance(transport_status, str) and re.fullmatch(r"[a-z_]{1,32}", transport_status):
+                receipt["transport_status"] = transport_status
+            business_status = result.get("business_status")
+            if isinstance(business_status, str) and re.fullmatch(r"[a-z_]{1,32}", business_status):
+                receipt["business_status"] = business_status
+            evidence = result.get("evidence")
+            script_hash = evidence.get("script_sha256") if isinstance(evidence, dict) else None
+            if isinstance(script_hash, str) and re.fullmatch(r"[0-9a-f]{64}", script_hash):
+                receipt["action_script_sha256"] = script_hash
+            for key in ("error_name", "error_code"):
+                item = result.get(key)
+                if isinstance(item, str) and len(item) <= 64 and re.fullmatch(r"[A-Za-z0-9_.-]+", item):
+                    receipt[key] = item
+                elif key == "error_code" and isinstance(item, (int, float)) and math.isfinite(item):
+                    receipt[key] = item
+            value = result.get("value")
+            if isinstance(value, dict):
+                for key in ("ok", "status", "scope", "project_uuid", "pcb_uuid", "device_uuid", "editor_version"):
+                    item = value.get(key)
+                    if isinstance(item, (str, bool)) and (not isinstance(item, str) or len(item) <= 64):
+                        receipt["native_status" if key == "status" else key] = item
+                candidates = value.get("library_uuid_candidates")
+                if isinstance(candidates, list) and len(candidates) <= 1 and all(
+                        isinstance(item, str) and len(item) <= 64 for item in candidates):
+                    receipt["library_uuid_candidates"] = candidates
+                    receipt["selector_candidate_count"] = len(candidates)
+                for key in ("error_name", "error_code"):
+                    item = value.get(key)
+                    if isinstance(item, str) and len(item) <= 64 and re.fullmatch(r"[A-Za-z0-9_.-]+", item):
+                        receipt[key] = item
+                    elif key == "error_code" and isinstance(item, (int, float)) and math.isfinite(item):
+                        receipt[key] = item
+                lookups = value.get("lookups")
+                if isinstance(lookups, list) and len(lookups) <= 1:
+                    rows = []
+                    for row in lookups:
+                        if not isinstance(row, dict):
+                            continue
+                        safe_row = {}
+                        for key in ("library_uuid", "status", "bytes", "sha256", "error_name", "error_code"):
+                            item = row.get(key)
+                            if isinstance(item, (str, int, float)) and (not isinstance(item, str) or len(item) <= 128):
+                                safe_row[key] = item
+                        rows.append(safe_row)
+                    receipt["lookups"] = rows
+                artifact = value.get("artifact")
+                if isinstance(artifact, dict):
+                    for key in ("bytes", "sha256", "file_type", "selector_library_uuid"):
+                        item = artifact.get(key)
+                        if isinstance(item, (str, int)) and (not isinstance(item, str) or len(item) <= 128):
+                            receipt[key] = item
+                    returned_identity = artifact.get("returned_file_identity")
+                    if isinstance(returned_identity, dict) and set(returned_identity) == {"uuid", "library_uuid", "name"}:
+                        receipt["returned_file_identity"] = returned_identity
+        path = directory / f"{attempt_id}.{stage}.json"
+        for node in (directory, path):
+            if self._is_link(node) or not node.resolve().is_relative_to(self.root):
+                raise ToolError("Project-only Device package receipt path is invalid.")
+        encoded = json.dumps(receipt, ensure_ascii=False, sort_keys=True,
+                             separators=(",", ":"), allow_nan=False).encode("utf-8")
+        if len(encoded) > 32 * 1024:
+            raise ToolError("Project-only Device package receipt exceeded its local size limit.")
+        with path.open("xb") as stream:
+            stream.write(encoded)
+            stream.flush()
+            os.fsync(stream.fileno())
+        return {"path": path.relative_to(self.root).as_posix(),
+                "bytes": len(encoded), "sha256": hashlib.sha256(encoded).hexdigest()}
+
     def _probe_device_package(self,client,args:dict[str,Any])->dict[str,Any]:
         identifiers=(args.get("expected_project_uuid"),args.get("expected_document_uuid"),
                     args.get("pcb_uuid"),args.get("device_uuid"))
         if any(not isinstance(value,str) or not re.fullmatch(r"[0-9a-f]{8,64}",value,re.IGNORECASE)
                for value in identifiers) or args["expected_document_uuid"]!=args["pcb_uuid"]:
             raise ToolError("Device package probing requires exact project, focused PCB, and Device UUIDs.")
+        scope=args.get("scope")
+        if scope not in (None,"project_only"):
+            raise ToolError("Device package probe scope must be project_only when specified.")
         directory=self.root/"local"/"eda-snapshots"/"device-package-probes"
         for node in (self.root/"local",self.root/"local"/"eda-snapshots",directory):
             if self._is_link(node) or not node.resolve().is_relative_to(self.root):
                 raise ToolError("Device package evidence paths must remain below the ignored local directory.")
         directory.mkdir(parents=True,exist_ok=True)
-        result=client.invoke_script("probe_device_package_by_uuid",args["session_id"],{
+        attempt_id=None
+        if scope=="project_only":
+            attempt_identity=json.dumps({"project_uuid":args["expected_project_uuid"],
+                "pcb_uuid":args["pcb_uuid"],"device_uuid":args["device_uuid"],
+                "session_id_sha256":hashlib.sha256(args["session_id"].encode("utf-8")).hexdigest(),
+                "scope":scope},sort_keys=True,separators=(",",":")).encode("utf-8")
+            attempt_id=hashlib.sha256(attempt_identity).hexdigest()[:32]
+            if any((directory/f"{attempt_id}.{stage}.json").exists()
+                   for stage in ("attempt","result")):
+                raise ToolError("This exact project-only Device package probe already has a persisted attempt receipt.")
+            self._write_project_only_package_probe_receipt(directory,args,attempt_id,
+                stage="attempt",status="started")
+        action_args={
             "expected_project_uuid":args["expected_project_uuid"],
             "expected_document_uuid":args["expected_document_uuid"],
-            "pcb_uuid":args["pcb_uuid"],"device_uuid":args["device_uuid"]},
-            backend="cli",timeout_seconds=60)
+            "pcb_uuid":args["pcb_uuid"],"device_uuid":args["device_uuid"]}
+        if scope is not None:
+            action_args["scope"]=scope
+        try:
+            result=client.invoke_script("probe_device_package_by_uuid",args["session_id"],action_args,
+                backend="cli",timeout_seconds=60)
+        except Exception as exc:
+            if attempt_id is not None:
+                receipt=self._write_project_only_package_probe_receipt(directory,args,attempt_id,
+                    stage="result",status="unknown",error_type=type(exc).__name__)
+                raise ToolError(f"Project-only Device package action outcome is unknown; receipt {receipt['path']} ({receipt['sha256']}).") from exc
+            raise
         value=result.get("value") if isinstance(result,dict) else None
         if result.get("status")!="observed" or not isinstance(value,dict) or value.get("ok") is not True:
+            if attempt_id is not None:
+                candidates=value.get("library_uuid_candidates") if isinstance(value,dict) else None
+                lookups=value.get("lookups") if isinstance(value,dict) else None
+                native_status=value.get("status") if isinstance(value,dict) else None
+                failure_stage="selector_unavailable" if native_status=="unavailable" and not candidates else (
+                    "project_package_getter_error" if isinstance(lookups,list) and lookups and
+                    isinstance(lookups[0],dict) and lookups[0].get("status")=="rejected" else
+                    "native_action_failure" if isinstance(value,dict) else "transport_unavailable")
+                receipt=self._write_project_only_package_probe_receipt(directory,args,attempt_id,
+                    stage="result",status="unavailable_or_failed",result=result)
+                public_status=(native_status if isinstance(native_status,str) and re.fullmatch(
+                    r"[a-z_]{1,32}",native_status) else "unknown")
+                public_value={"status":public_status,"stage":failure_stage,
+                    "selector_candidate_count":len(candidates) if isinstance(candidates,list) else None,
+                    "lookup_status":lookups[0].get("status") if isinstance(lookups,list) and lookups and
+                        isinstance(lookups[0],dict) else None,
+                    "error_name":value.get("error_name") if isinstance(value,dict) and
+                        isinstance(value.get("error_name"),str) and re.fullmatch(
+                            r"[A-Za-z][A-Za-z0-9_.-]{0,63}",value["error_name"]) else None,
+                    "error_code":value.get("error_code") if isinstance(value,dict) and
+                        ((isinstance(value.get("error_code"),str) and re.fullmatch(
+                            r"[A-Za-z0-9_.-]{1,64}",value["error_code"])) or
+                         (isinstance(value.get("error_code"),(int,float)) and
+                          math.isfinite(value["error_code"]))) else None}
+                public_value={key:item for key,item in public_value.items() if item is not None}
+                lookup_status=public_value.get("lookup_status")
+                if not isinstance(lookup_status,str) or not re.fullmatch(r"[a-z_]{1,32}",lookup_status):
+                    public_value.pop("lookup_status",None)
+                return {"status":public_status,"read_only_design":True,"scope":"project_only",
+                    "project_uuid":args["expected_project_uuid"],"pcb_uuid":args["pcb_uuid"],
+                    "device_uuid":args["device_uuid"],"observation":public_value,
+                    "attempt_receipt":receipt}
             return result
+        def reject_response(message: str) -> ToolError:
+            if attempt_id is None:
+                return ToolError(message)
+            receipt=self._write_project_only_package_probe_receipt(directory,args,attempt_id,
+                stage="result",status="rejected_native_result",result=result)
+            return ToolError(f"{message} Project-only receipt {receipt['path']} ({receipt['sha256']}).")
+        if scope=="project_only":
+            candidates=value.get("library_uuid_candidates")
+            lookups=value.get("lookups")
+            if (value.get("scope")!="project_only" or value.get("project_uuid")!=args["expected_project_uuid"] or
+                    value.get("pcb_uuid")!=args["pcb_uuid"] or value.get("device_uuid")!=args["device_uuid"] or
+                    not isinstance(candidates,list) or len(candidates)!=1 or
+                    not isinstance(lookups,list) or len(lookups)!=1 or
+                    not isinstance(candidates[0],str) or not candidates[0] or
+                    not isinstance(lookups[0],dict) or lookups[0].get("status")!="observed" or
+                    lookups[0].get("library_uuid")!=candidates[0]):
+                raise reject_response("Project-only Device package result did not preserve one exact selector and target.")
+            if candidates[0]!="project" and not re.fullmatch(
+                    r"[0-9a-f]{8,64}",candidates[0],re.IGNORECASE):
+                raise reject_response("Project-only Device package returned an invalid project selector.")
         artifact=value.get("artifact")
         summary={key:item for key,item in value.items() if key!="artifact"}
-        if not isinstance(artifact,dict):return dict(result,value=summary)
+        if not isinstance(artifact,dict):
+            if attempt_id is not None:
+                receipt=self._write_project_only_package_probe_receipt(directory,args,attempt_id,
+                    stage="result",status="artifact_unavailable",result=result)
+                summary["attempt_receipt"]=receipt
+            return dict(result,value=summary)
         encoded=artifact.get("bytes_base64")
         if (not isinstance(encoded,str) or len(encoded)>4*1024*1024 or
                 not isinstance(artifact.get("sha256"),str) or
                 not re.fullmatch(r"[0-9a-f]{64}",artifact["sha256"]) or
                 type(artifact.get("bytes")) is not int or not 0<artifact["bytes"]<=3*1024*1024 or
                 artifact.get("file_type")!="elibz2" or artifact.get("device_uuid")!=args["device_uuid"]):
-            raise ToolError("Native Device package metadata did not match the bounded exact target.")
+            raise reject_response("Native Device package metadata did not match the bounded exact target.")
         try:raw=base64.b64decode(encoded,validate=True)
-        except (ValueError,base64.binascii.Error) as exc:raise ToolError("Native Device package was not valid base64.") from exc
+        except (ValueError,base64.binascii.Error) as exc:
+            raise reject_response("Native Device package was not valid base64.") from exc
         if len(raw)!=artifact["bytes"] or hashlib.sha256(raw).hexdigest()!=artifact["sha256"]:
-            raise ToolError("Native Device package failed its byte count or SHA-256 check.")
+            raise reject_response("Native Device package failed its byte count or SHA-256 check.")
+        package_identity_audit=None
+        if scope=="project_only":
+            selector=artifact.get("selector_library_uuid")
+            returned_file_identity=artifact.get("returned_file_identity")
+            if (not isinstance(selector,str) or selector!=candidates[0] or
+                    not isinstance(returned_file_identity,dict) or
+                    set(returned_file_identity)!={"uuid","library_uuid","name"} or
+                    (returned_file_identity["uuid"] is not None and
+                        (not isinstance(returned_file_identity["uuid"],str) or not re.fullmatch(
+                            r"[0-9a-f]{8,64}",returned_file_identity["uuid"],re.IGNORECASE))) or
+                    (returned_file_identity["library_uuid"] is not None and
+                        returned_file_identity["library_uuid"]!="project" and
+                        (not isinstance(returned_file_identity["library_uuid"],str) or not re.fullmatch(
+                            r"[0-9a-f]{8,64}",returned_file_identity["library_uuid"],re.IGNORECASE))) or
+                    (returned_file_identity["name"] is not None and
+                        (not isinstance(returned_file_identity["name"],str) or
+                         len(returned_file_identity["name"])>256 or
+                         re.search(r"[\\/\x00-\x1f]",returned_file_identity["name"])) )):
+                raise reject_response("Project-only Device package omitted its selector or returned-file identity fields.")
+            package_identity_audit=_audit_device_package_uuid(raw,args["device_uuid"])
         target=directory/f"{artifact['sha256']}.elibz2"
-        receipt=directory/f"{artifact['sha256']}.receipt.json"
+        receipt_suffix=f".{attempt_id}.project-only.receipt.json" if scope=="project_only" else ".receipt.json"
+        receipt=directory/f"{artifact['sha256']}{receipt_suffix}"
         for path in (target,receipt):
             if self._is_link(path) or not path.resolve().is_relative_to(self.root):
                 raise ToolError("Device package artifact path is invalid.")
@@ -2083,6 +2368,10 @@ class PcbMcpServer:
             "captured_at_utc":value.get("captured_at_utc"),
             "limitation":"The package bytes are hash-verified. This receipt does not establish the Device pin-to-Footprint-Pad map or component binding.",
         }
+        if scope=="project_only":
+            evidence.update({"scope":"project_only","selector_library_uuid":artifact["selector_library_uuid"],
+                "returned_file_identity":artifact["returned_file_identity"],
+                "package_identity_audit":package_identity_audit})
         canonical=json.dumps(evidence,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode("utf-8")
         if receipt.exists():
             existing=json.loads(receipt.read_text(encoding="utf-8"))
@@ -2092,6 +2381,15 @@ class PcbMcpServer:
         summary["artifact"]={"device_uuid":args["device_uuid"],"file_type":"elibz2","bytes":len(raw),
             "sha256":artifact["sha256"],"local_path":target.relative_to(self.root).as_posix(),
             "receipt_path":receipt.relative_to(self.root).as_posix(),"file_name":artifact.get("file_name")}
+        if package_identity_audit is not None:
+            summary["artifact"]["package_identity_audit"]=package_identity_audit
+            summary["artifact"]["selector_library_uuid"]=artifact["selector_library_uuid"]
+            summary["artifact"]["returned_file_identity"]=artifact["returned_file_identity"]
+        if attempt_id is not None:
+            attempt_receipt=self._write_project_only_package_probe_receipt(directory,args,attempt_id,
+                stage="result",status="observed",result=result,
+                package_identity_audit=package_identity_audit)
+            summary["artifact"]["attempt_receipt"]=attempt_receipt
         return dict(result,value=summary)
 
     def _capture_g0(self,client,args:dict[str,Any])->dict[str,Any]:

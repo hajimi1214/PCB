@@ -2,11 +2,13 @@
 import importlib.util
 import base64
 import hashlib
+import io
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("pcb_live_test", ROOT / "tools" / "pcb_mcp.py")
@@ -134,6 +136,134 @@ class LiveMcpTests(unittest.TestCase):
         receipt=json.loads((self.root/artifact["receipt_path"]).read_text(encoding="utf-8"))
         self.assertEqual(receipt["action_script_sha256"],"e"*64)
         self.assertEqual(receipt["device_uuid"],"c"*32)
+        self.assertEqual(self.client.invoke_script.call_args.args[2],{
+            "expected_project_uuid":"a"*32,"expected_document_uuid":"b"*32,
+            "pcb_uuid":"b"*32,"device_uuid":"c"*32})
+
+    def test_device_package_project_only_records_selector_and_exact_embedded_uuid(self):
+        device_uuid="c"*32
+        selector_uuid="d"*32
+        raw_buffer=io.BytesIO()
+        with zipfile.ZipFile(raw_buffer,"w",compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("device2.json",json.dumps({"devices":{device_uuid:{"uuid":device_uuid}}}))
+        raw=raw_buffer.getvalue()
+        digest=hashlib.sha256(raw).hexdigest()
+        returned_identity={"uuid":device_uuid,"library_uuid":selector_uuid,"name":"device.elibz2"}
+        self.client.invoke_script.return_value={"status":"observed","value":{"ok":True,"status":"observed",
+            "read_only_design":True,"scope":"project_only","project_uuid":"a"*32,"pcb_uuid":"b"*32,
+            "device_uuid":device_uuid,"library_uuid_candidates":[selector_uuid],
+            "lookups":[{"library_uuid":selector_uuid,"status":"observed"}],
+            "artifact":{"device_uuid":device_uuid,"library_uuid":selector_uuid,
+                "selector_library_uuid":selector_uuid,"returned_file_identity":returned_identity,
+                "file_type":"elibz2","bytes":len(raw),"sha256":digest,"file_name":"device.elibz2",
+                "bytes_base64":base64.b64encode(raw).decode("ascii")}},
+            "evidence":{"script_sha256":"e"*64}}
+
+        result=self.call("pcb_eda_probe_device_package",{**self.target(),"expected_project_uuid":"a"*32,
+            "expected_document_uuid":"b"*32,"pcb_uuid":"b"*32,
+            "device_uuid":device_uuid,"scope":"project_only"})
+
+        artifact=result["value"]["artifact"]
+        receipt=json.loads((self.root/artifact["receipt_path"]).read_text(encoding="utf-8"))
+        self.assertEqual(self.client.invoke_script.call_args.args[2]["scope"],"project_only")
+        self.assertEqual(artifact["selector_library_uuid"],selector_uuid)
+        self.assertEqual(artifact["returned_file_identity"],returned_identity)
+        self.assertEqual(artifact["package_identity_audit"]["exact_package_device_uuid_match"],True)
+        self.assertIn("attempt_receipt",artifact)
+        self.assertEqual(receipt["scope"],"project_only")
+        self.assertEqual(receipt["selector_library_uuid"],selector_uuid)
+        with self.assertRaisesRegex(pcb.ToolError,"already has a persisted attempt receipt"):
+            self.call("pcb_eda_probe_device_package",{**self.target(),"expected_project_uuid":"a"*32,
+                "expected_document_uuid":"b"*32,"pcb_uuid":"b"*32,
+                "device_uuid":device_uuid,"scope":"project_only"})
+        self.assertEqual(self.client.invoke_script.call_count,1)
+
+    def test_device_package_project_only_unavailable_persists_safe_attempt_receipt_and_blocks_retry(self):
+        args={**self.target(),"expected_project_uuid":"a"*32,"expected_document_uuid":"b"*32,
+            "pcb_uuid":"b"*32,"device_uuid":"c"*32,"scope":"project_only"}
+        unavailable={"status":"unavailable","business_status":"unknown",
+            "value":{"ok":True,"status":"unavailable","scope":"project_only",
+                "project_uuid":"a"*32,"pcb_uuid":"b"*32,"device_uuid":"c"*32,
+                "library_uuid_candidates":[],"lookups":[],"error_name":"Error",
+                "error_code":"PROJECT_LIBRARY_SELECTOR_UNAVAILABLE",
+                "error_message":"access_token=do-not-save D:\\private\\path"}}
+        def observe_attempt_before_dispatch(*_args, **_kwargs):
+            attempt_paths=list((self.root/"local"/"eda-snapshots"/"device-package-probes").glob("*.attempt.json"))
+            self.assertEqual(len(attempt_paths),1)
+            attempt=json.loads(attempt_paths[0].read_text(encoding="utf-8"))
+            self.assertEqual(attempt["outcome_status"],"started")
+            self.assertEqual(attempt["scope"],"project_only")
+            return unavailable
+        self.client.invoke_script.side_effect=observe_attempt_before_dispatch
+
+        result=self.call("pcb_eda_probe_device_package",args)
+
+        self.assertEqual(result["observation"]["stage"],"selector_unavailable")
+        receipt_ref=result["attempt_receipt"]
+        receipt_path=self.root/receipt_ref["path"]
+        encoded=receipt_path.read_bytes()
+        self.assertEqual(hashlib.sha256(encoded).hexdigest(),receipt_ref["sha256"])
+        receipt=json.loads(encoded)
+        self.assertEqual(receipt["outcome_status"],"unavailable_or_failed")
+        self.assertEqual(receipt["native_status"],"unavailable")
+        self.assertEqual(receipt["selector_candidate_count"],0)
+        self.assertEqual(receipt["error_code"],"PROJECT_LIBRARY_SELECTOR_UNAVAILABLE")
+        self.assertNotIn("error_message",receipt)
+        self.assertNotIn("do-not-save",encoded.decode("utf-8"))
+        with self.assertRaisesRegex(pcb.ToolError,"already has a persisted attempt receipt"):
+            self.call("pcb_eda_probe_device_package",args)
+        self.assertEqual(self.client.invoke_script.call_count,1)
+
+    def test_device_package_project_only_package_getter_error_persists_one_scope(self):
+        args={**self.target(),"expected_project_uuid":"a"*32,"expected_document_uuid":"b"*32,
+            "pcb_uuid":"b"*32,"device_uuid":"c"*32,"scope":"project_only"}
+        selector="d"*32
+        self.client.invoke_script.return_value={"status":"unavailable","business_status":"unknown",
+            "value":{"ok":True,"status":"unavailable","scope":"project_only",
+                "project_uuid":"a"*32,"pcb_uuid":"b"*32,"device_uuid":"c"*32,
+                "library_uuid_candidates":[selector],"lookups":[{"library_uuid":selector,
+                    "status":"rejected","error_name":"Error","error_code":"TEAM_LIBRARY_DOWNLOAD_DENIED",
+                    "error_message":"private data"}]}}
+
+        result=self.call("pcb_eda_probe_device_package",args)
+
+        self.assertEqual(result["observation"]["stage"],"project_package_getter_error")
+        self.assertEqual(result["observation"]["selector_candidate_count"],1)
+        receipt=json.loads((self.root/result["attempt_receipt"]["path"]).read_text(encoding="utf-8"))
+        self.assertEqual(receipt["lookups"],[{"library_uuid":selector,"status":"rejected",
+            "error_name":"Error","error_code":"TEAM_LIBRARY_DOWNLOAD_DENIED"}])
+
+    def test_device_package_identity_audit_keeps_invalid_or_ambiguous_ids_unknown(self):
+        device_uuid="c"*32
+        packages=[]
+        for devices in (
+            {"d"*32:{"uuid":"d"*32}},
+            {device_uuid:{"uuid":"d"*32}},
+            {device_uuid:{"uuid":17}},
+            {device_uuid:{"uuid":device_uuid},"d"*32:{"uuid":device_uuid}},
+        ):
+            buffer=io.BytesIO()
+            with zipfile.ZipFile(buffer,"w") as archive:
+                archive.writestr("device2.json",json.dumps({"devices":devices}))
+            packages.append(buffer.getvalue())
+
+        duplicate_json=io.BytesIO()
+        with zipfile.ZipFile(duplicate_json,"w") as archive:
+            archive.writestr("device2.json",f'{{"devices":{{"{device_uuid}":{{"uuid":"{device_uuid}"}}}},"devices":{{}}}}')
+        packages.append(duplicate_json.getvalue())
+
+        duplicate_member=io.BytesIO()
+        with zipfile.ZipFile(duplicate_member,"w") as archive:
+            archive.writestr("device2.json",json.dumps({"devices":{device_uuid:{"uuid":device_uuid}}}))
+            with self.assertWarns(UserWarning):
+                archive.writestr("device2.json",json.dumps({"devices":{device_uuid:{"uuid":device_uuid}}}))
+        packages.append(duplicate_member.getvalue())
+
+        for raw in packages:
+            with self.subTest(sha256=hashlib.sha256(raw).hexdigest()):
+                audit=pcb._audit_device_package_uuid(raw,device_uuid)
+                self.assertIsNone(audit["exact_package_device_uuid_match"])
+                self.assertEqual(audit["status"],"unknown")
 
     def test_device_package_probe_rejects_a_mismatched_native_digest(self):
         raw=b"native package"
@@ -144,6 +274,13 @@ class LiveMcpTests(unittest.TestCase):
         with self.assertRaisesRegex(pcb.ToolError,"byte count or SHA-256"):
             self.call("pcb_eda_probe_device_package",{"session_id":"session-1","expected_project_uuid":"a"*32,
                 "expected_document_uuid":"b"*32,"pcb_uuid":"b"*32,"device_uuid":"c"*32})
+
+    def test_device_package_probe_rejects_unknown_scope_before_transport(self):
+        with self.assertRaisesRegex(pcb.ToolError,"Unsupported scope"):
+            self.call("pcb_eda_probe_device_package",{**self.target(),"expected_project_uuid":"a"*32,
+                "expected_document_uuid":"b"*32,"pcb_uuid":"b"*32,"device_uuid":"c"*32,
+                "scope":"personal"})
+        self.client.invoke_script.assert_not_called()
 
     def test_exact_device_library_search_uses_fixed_read_only_action(self):
         self.client.invoke_script.return_value={"status":"observed","value":{"ok":True,"status":"observed",

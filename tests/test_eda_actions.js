@@ -948,6 +948,130 @@ test("Device package probe includes the observed project-library sentinel",async
   assert.equal(Buffer.from(result.artifact.bytes_base64,"base64").toString(),"project Device package");
 });
 
+test("project-only Device package probe uses one project selector and reports file fields separately",async()=>{
+  const f=makeApi();
+  const projectUuid="a".repeat(32),pcbUuid="b".repeat(16),deviceUuid="c".repeat(16);
+  const projectLibraryUuid="project";
+  f.state.project={uuid:projectUuid};
+  f.state.focus={uuid:pcbUuid,parentProjectUuid:projectUuid,documentType:3};
+  f.state.boards=[{name:"Test Board",parentProjectUuid:projectUuid,pcb:{uuid:pcbUuid},
+    schematic:{uuid:"e".repeat(16)}}];
+  const libraryCalls=[];
+  f.api.lib_LibrariesList={getProjectLibraryUuid:async()=>{
+    libraryCalls.push("project");return projectLibraryUuid;
+  }};
+  const raw=new TextEncoder().encode("project-only package bytes");
+  const buffer=raw.buffer.slice(raw.byteOffset,raw.byteOffset+raw.byteLength);
+  const packageCalls=[];
+  f.api.sys_FileManager.getDeviceFileByDeviceUuid=async(...args)=>{
+    packageCalls.push(args);
+    return {uuid:deviceUuid,libraryUuid:projectLibraryUuid,name:"device.elibz2",
+      size:raw.byteLength,arrayBuffer:async()=>buffer};
+  };
+
+  const result=await runAction("probe_device_package_by_uuid",f.api,{...TARGET,pcb_uuid:pcbUuid,
+    expected_document_uuid:pcbUuid,expected_project_uuid:projectUuid,device_uuid:deviceUuid,scope:"project_only"});
+
+  assert.equal(result.ok,true);
+  assert.equal(result.scope,"project_only");
+  assert.deepEqual(libraryCalls,["project"]);
+  assert.deepEqual(result.library_uuid_candidates,[projectLibraryUuid]);
+  assert.deepEqual(packageCalls,[[deviceUuid,projectLibraryUuid,"elibz2"]]);
+  assert.equal(result.artifact.selector_library_uuid,projectLibraryUuid);
+  assert.deepEqual(result.artifact.returned_file_identity,
+    {uuid:deviceUuid,library_uuid:projectLibraryUuid,name:"device.elibz2"});
+});
+
+test("project-only Device package permission error never falls back or exposes error text",async()=>{
+  const f=makeApi();
+  const projectUuid="a".repeat(32),pcbUuid="b".repeat(16),deviceUuid="c".repeat(16);
+  const projectLibraryUuid="d".repeat(32);
+  f.state.project={uuid:projectUuid};
+  f.state.focus={uuid:pcbUuid,parentProjectUuid:projectUuid,documentType:3};
+  f.state.boards=[{name:"Test Board",parentProjectUuid:projectUuid,pcb:{uuid:pcbUuid},
+    schematic:{uuid:"e".repeat(16)}}];
+  f.api.lib_LibrariesList={getProjectLibraryUuid:async()=>projectLibraryUuid};
+  const packageCalls=[];
+  f.api.sys_FileManager.getDeviceFileByDeviceUuid=async(...args)=>{
+    packageCalls.push(args);
+    const error=new Error("access_token=secret D:\\private\\source.elibz2");
+    error.code="TEAM_LIBRARY_DOWNLOAD_DENIED";
+    throw error;
+  };
+
+  const result=await runAction("probe_device_package_by_uuid",f.api,{...TARGET,pcb_uuid:pcbUuid,
+    expected_document_uuid:pcbUuid,expected_project_uuid:projectUuid,device_uuid:deviceUuid,scope:"project_only"});
+
+  assert.equal(result.ok,true);
+  assert.equal(result.status,"unavailable");
+  assert.equal(result.lookups.length,1);
+  assert.equal(result.lookups[0].error_code,"TEAM_LIBRARY_DOWNLOAD_DENIED");
+  assert.equal("error_message" in result.lookups[0],false);
+  assert.doesNotMatch(JSON.stringify(result),/secret|private|access_token/i);
+  assert.deepEqual(packageCalls,[[deviceUuid,projectLibraryUuid,"elibz2"]]);
+});
+
+test("project-only Device package probe rejects unsupported scope before lookup",async()=>{
+  const f=makeApi();
+  const projectUuid="a".repeat(32),pcbUuid="b".repeat(16),deviceUuid="c".repeat(16);
+  f.state.project={uuid:projectUuid};
+  f.state.focus={uuid:pcbUuid,parentProjectUuid:projectUuid,documentType:3};
+  f.state.boards=[{name:"Test Board",parentProjectUuid:projectUuid,pcb:{uuid:pcbUuid},
+    schematic:{uuid:"e".repeat(16)}}];
+  let packageCalls=0;
+  f.api.sys_FileManager.getDeviceFileByDeviceUuid=async()=>{packageCalls+=1;return null;};
+
+  const result=await runAction("probe_device_package_by_uuid",f.api,{...TARGET,pcb_uuid:pcbUuid,
+    expected_document_uuid:pcbUuid,expected_project_uuid:projectUuid,device_uuid:deviceUuid,scope:"personal"});
+
+  assert.equal(result.status,"rejected");
+  assert.equal(packageCalls,0);
+});
+
+test("project-only Device package probe stops when its library UUID is unavailable",async()=>{
+  const f=makeApi();
+  const projectUuid="a".repeat(32),pcbUuid="b".repeat(16),deviceUuid="c".repeat(16);
+  f.state.project={uuid:projectUuid};
+  f.state.focus={uuid:pcbUuid,parentProjectUuid:projectUuid,documentType:3};
+  f.state.boards=[{name:"Test Board",parentProjectUuid:projectUuid,pcb:{uuid:pcbUuid},
+    schematic:{uuid:"e".repeat(16)}}];
+  f.api.lib_LibrariesList={getProjectLibraryUuid:async()=>undefined};
+  let packageCalls=0;
+  f.api.sys_FileManager.getDeviceFileByDeviceUuid=async()=>{packageCalls+=1;return null;};
+
+  const result=await runAction("probe_device_package_by_uuid",f.api,{...TARGET,pcb_uuid:pcbUuid,
+    expected_document_uuid:pcbUuid,expected_project_uuid:projectUuid,device_uuid:deviceUuid,scope:"project_only"});
+
+  assert.equal(result.status,"unavailable");
+  assert.deepEqual(result.lookups,[]);
+  assert.equal(packageCalls,0);
+});
+
+test("project-only Device package probe records selector getter errors without package lookup",async()=>{
+  const f=makeApi();
+  const projectUuid="a".repeat(32),pcbUuid="b".repeat(16),deviceUuid="c".repeat(16);
+  f.state.project={uuid:projectUuid};
+  f.state.focus={uuid:pcbUuid,parentProjectUuid:projectUuid,documentType:3};
+  f.state.boards=[{name:"Test Board",parentProjectUuid:projectUuid,pcb:{uuid:pcbUuid},
+    schematic:{uuid:"e".repeat(16)}}];
+  f.api.lib_LibrariesList={getProjectLibraryUuid:async()=>{
+    const error=new Error("authorization=secret D:\\private\\library");
+    error.code="PROJECT_SELECTOR_UNAVAILABLE";
+    throw error;
+  }};
+  let packageCalls=0;
+  f.api.sys_FileManager.getDeviceFileByDeviceUuid=async()=>{packageCalls+=1;return null;};
+
+  const result=await runAction("probe_device_package_by_uuid",f.api,{...TARGET,pcb_uuid:pcbUuid,
+    expected_document_uuid:pcbUuid,expected_project_uuid:projectUuid,device_uuid:deviceUuid,scope:"project_only"});
+
+  assert.equal(result.status,"unavailable");
+  assert.equal(result.error_name,"Error");
+  assert.equal(result.error_code,"PROJECT_SELECTOR_UNAVAILABLE");
+  assert.doesNotMatch(JSON.stringify(result),/secret|private|authorization=/i);
+  assert.equal(packageCalls,0);
+});
+
 test("mapping source capture uses exact library UUID fallbacks and preserves symbol pins and footprint pads",async()=>{
   const f=makeApi();
   const projectUuid="a".repeat(32),pcbUuid="b".repeat(32),schematicUuid="c".repeat(32);
