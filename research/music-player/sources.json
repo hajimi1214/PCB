@@ -1,0 +1,288 @@
+[
+  {
+    "id": "music-player-S1",
+    "title": "ESP32-S3 原理图检查指南",
+    "url": "https://docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32s3/schematic-checklist.html",
+    "local_path": "research/music-player/snapshots/20261206-mvp-4ab83ec308/esp32s3-schematic-checklist.html",
+    "sha256": "ca1a88c027e2b52bf1f845dbf88303485c8ef4394897b959c1fe296e198d3b06",
+    "retrieved_at": "2026-12-06T13:01:54.828810+00:00",
+    "authority": "Espressif 官方 ESP32-S3 硬件设计指南",
+    "license_or_terms": "Espressif 官方文档；未确认该页面单独开放再分发许可，只保留本机研究快照。",
+    "claims": [
+      "列出电源、Flash/PSRAM、RF、UART、SPI、SDIO、USB等原理图模块。"
+    ],
+    "limitations": [
+      "指南中的芯片参考建议不构成本板电流预算、制造规则或验收结论。"
+    ],
+    "evidence": [
+      {
+        "locator": "Overview; Power Supply; Flash and PSRAM",
+        "paraphrase": "章节说明芯片外围模块和封装外存储器关注点。"
+      }
+    ]
+  },
+  {
+    "id": "music-player-S2",
+    "title": "ESP32-S3-WROOM-1/1U 数据手册",
+    "url": "https://documentation.espressif.com/esp32-s3-wroom-1_wroom-1u_datasheet_en.pdf",
+    "local_path": "research/music-player/snapshots/20261206-mvp-4ab83ec308/esp32-s3-wroom-1-wroom-1u-datasheet.pdf",
+    "sha256": "27d71971da07c280c6068d08c74720d1a25b8f20cf8494dc1765bdd28d40d435",
+    "retrieved_at": "2026-12-06T13:01:54.828810+00:00",
+    "authority": "Espressif 官方模组数据手册",
+    "license_or_terms": "Espressif 官方文档；未确认该页面单独开放再分发许可，只保留本机研究快照。",
+    "claims": [
+      "表1-1列出 ESP32-S3-WROOM-1-N8 带8 MB Quad-SPI Flash。"
+    ],
+    "limitations": [
+      "仅作为模组候选；天线、后缀、封装和库存未确认。"
+    ],
+    "evidence": [
+      {
+        "locator": "§1.1, Table 1-1, printed p.3",
+        "paraphrase": "WROOM-1-N8 的 Flash 容量和接口。"
+      }
+    ]
+  },
+  {
+    "id": "music-player-S3",
+    "title": "ESP-IDF ESP32-S3 I2S 驱动文档",
+    "url": "https://raw.githubusercontent.com/espressif/esp-idf/c5e77756/docs/en/api-reference/peripherals/i2s.rst",
+    "local_path": "research/music-player/snapshots/20261206-mvp-4ab83ec308/esp-idf-i2s.rst",
+    "sha256": "4a5e80c6802ec11830de78a2368ca4240a4194f138161783d72b2d835c668db2",
+    "retrieved_at": "2026-12-06T13:08:31.655755+00:00",
+    "authority": "Espressif 官方 ESP-IDF 文档",
+    "license_or_terms": "Espressif 官方 ESP-IDF 仓库文档（仓库采用 Apache-2.0）；固定到来源提交 c5e77756。",
+    "claims": [
+      "ESP32-S3有两个I2S外设，可用作音频收发并使用DMA。"
+    ],
+    "limitations": [
+      "固件版本/音频时钟配置仍须项目级验证。"
+    ],
+    "evidence": [
+      {
+        "locator": "Inter-IC Sound (I2S), Introduction; Features",
+        "paraphrase": "外设数、TX/RX与DMA能力。"
+      }
+    ]
+  },
+  {
+    "id": "music-player-S4",
+    "title": "ESP-IDF SD/SDIO/MMC 文档",
+    "url": "https://raw.githubusercontent.com/espressif/esp-idf/c5e77756/docs/en/api-reference/storage/sdmmc.rst",
+    "local_path": "research/music-player/snapshots/20261206-mvp-4ab83ec308/esp-idf-sdmmc.rst",
+    "sha256": "71b771e91e5232b9f200b6c40b84a4fda5e6c9eb792a6b74d271c8b458ce9d9a",
+    "retrieved_at": "2026-12-06T13:01:54.828810+00:00",
+    "authority": "Espressif 官方 ESP-IDF 文档",
+    "license_or_terms": "Espressif 官方 ESP-IDF 仓库文档（仓库采用 Apache-2.0）；固定到来源提交 c5e77756。",
+    "claims": [
+      "文档说明SD卡可用SDMMC或SDSPI路径，含存储示例。"
+    ],
+    "limitations": [
+      "不证明所选卡座、卡容量、吞吐或量产卡兼容。"
+    ],
+    "evidence": [
+      {
+        "locator": "Overview; Application Examples",
+        "paraphrase": "SDMMC和SDSPI驱动路径。"
+      }
+    ]
+  },
+  {
+    "id": "music-player-S5",
+    "title": "ESP-IDF SPI Master 文档",
+    "url": "https://raw.githubusercontent.com/espressif/esp-idf/c5e77756/docs/en/api-reference/peripherals/spi_master.rst",
+    "local_path": "research/music-player/snapshots/20261206-mvp-4ab83ec308/esp-idf-spi-master.rst",
+    "sha256": "0f8063baedc334e9aa118ccf987c569b1619f97885c45c157f09a2cc8d731e0c",
+    "retrieved_at": "2026-12-06T13:01:54.828810+00:00",
+    "authority": "Espressif 官方 ESP-IDF 文档",
+    "license_or_terms": "Espressif 官方 ESP-IDF 仓库文档（仓库采用 Apache-2.0）；固定到来源提交 c5e77756。",
+    "claims": [
+      "SPI总线可接多器件，共享时钟/数据，分别使用片选。"
+    ],
+    "limitations": [
+      "NOR和SD卡能否共享总线要核验时序、模式、软件并发和走线。"
+    ],
+    "evidence": [
+      {
+        "locator": "Terminology; Driver Features",
+        "paraphrase": "总线/设备模型和多器件片选。"
+      }
+    ]
+  },
+  {
+    "id": "music-player-S6",
+    "title": "ESP32-S3 USB Device Stack 文档",
+    "url": "https://docs.espressif.com/projects/esp-usb/en/latest/esp32s3/usb_device.html",
+    "local_path": "research/music-player/snapshots/20261206-mvp-4ab83ec308/usb-device.html",
+    "sha256": "ec838d1ae2feb57f8eddf4f186ee06a75695abefec3efd0490c420661856c48f",
+    "retrieved_at": "2026-12-06T13:07:42.648518+00:00",
+    "authority": "Espressif 官方 ESP-USB 文档",
+    "license_or_terms": "Espressif 官方文档；未确认该页面单独开放再分发许可，只保留本机研究快照。",
+    "claims": [
+      "ESP-IDF USB Device Stack列USB CDC-ACM；USB D+/D−映射GPIO20/19；OTG与USB-Serial-JTAG共用PHY。"
+    ],
+    "limitations": [
+      "串口/启动/烧录使用路径未选择；并发使用共享PHY的控制器需要外部PHY。"
+    ],
+    "evidence": [
+      {
+        "locator": "Features; Hardware Connection; External PHY Configuration",
+        "paraphrase": "CDC、USB数据引脚和共享PHY边界。"
+      }
+    ]
+  },
+  {
+    "id": "music-player-S7",
+    "title": "USB Type-C 规范 Release 2.5 发布页",
+    "url": "https://www.usb.org/document-library/usb-type-cr-cable-and-connector-specification-release-25",
+    "local_path": "research/music-player/snapshots/20261206-mvp-4ab83ec308/usb-type-c-spec-release-2.5-page.html",
+    "sha256": "a00fcf156058369a0528dde7e2b0dc22f33c86f56d4cbdf04901395af63bda82",
+    "retrieved_at": "2026-12-06T13:01:54.828810+00:00",
+    "authority": "USB Implementers Forum 官方文档目录",
+    "license_or_terms": "发布页含限定版权许可；只保留元数据页，不分发规范文件。",
+    "claims": [
+      "USB-IF发布页列Release 2.5，日期2026-04-08。"
+    ],
+    "limitations": [
+      "仅保存发布/许可页，未保存或核验规范电气条文；CC与输入限流留作设计门槛。"
+    ],
+    "evidence": [
+      {
+        "locator": "Release 2.5 page header; Limited Copyright License",
+        "paraphrase": "版本发布日期及许可边界。"
+      }
+    ]
+  },
+  {
+    "id": "music-player-S8",
+    "title": "ESP-IDF ESP32-S3 I2C 驱动文档",
+    "url": "https://raw.githubusercontent.com/espressif/esp-idf/c5e77756/docs/en/api-reference/peripherals/i2c.rst",
+    "local_path": "research/music-player/snapshots/20261206-mvp-4ab83ec308/esp-idf-i2c.rst",
+    "sha256": "23cc9a04da2f315d840662978b9da31c13a17aa1acc9651f42bb44a7790f5d3f",
+    "retrieved_at": "2026-12-06T13:01:54.828810+00:00",
+    "authority": "Espressif 官方 ESP-IDF 文档",
+    "license_or_terms": "Espressif 官方 ESP-IDF 仓库文档（仓库采用 Apache-2.0）；固定到来源提交 c5e77756。",
+    "claims": [
+      "ESP32-S3有两个I2C控制器，文档说明Standard/Fast模式最高400 kHz。"
+    ],
+    "limitations": [
+      "显示器未选；速率及拉电阻需据实际负载/电容计算。"
+    ],
+    "evidence": [
+      {
+        "locator": "Introduction; I2C Clock Configuration",
+        "paraphrase": "控制器数量、模式及频率上限。"
+      }
+    ]
+  },
+  {
+    "id": "music-player-S9",
+    "title": "Winbond W25Q-JV 系列产品页",
+    "url": "https://www.winbond.com/hq/product/code-storage-flash/qspi-nor/w25q-jv/?__locale=en",
+    "local_path": "research/music-player/snapshots/20261206-mvp-4ab83ec308/winbond-w25q-jv-product.html",
+    "sha256": "f670e82f3afee009150871f74e8fad149bb9957eeea240d84a0b8eab5fa317ee",
+    "retrieved_at": "2026-12-06T13:01:54.828810+00:00",
+    "authority": "Winbond 官方产品页",
+    "license_or_terms": "厂商版权所有；仅保留本机研究快照。",
+    "claims": [
+      "系列页列3 V供电、SPI/Quad SPI、16 Mb至2 Gb系列容量。"
+    ],
+    "limitations": [
+      "未选择精确器件/密度/封装；该页提到更高性能系列，不证明库存。"
+    ],
+    "evidence": [
+      {
+        "locator": "Characteristics; Product-series description",
+        "paraphrase": "系列电压、总线和容量范围。"
+      }
+    ]
+  },
+  {
+    "id": "music-player-S10",
+    "title": "Winbond W25Q128JV 数据手册目录记录",
+    "url": "https://www.winbond.com/hq/support/documentation/?__locale=en&line=%2Fproduct%2Fcode-storage-flash%2Findex.html&family=%2Fproduct%2Fcode-storage-flash%2Fqspi-nor%2Findex.html&category=%2F.categories%2Fresources%2Fdatasheet%2F&pno=W25Q128JV",
+    "local_path": "research/music-player/snapshots/20261206-mvp-4ab83ec308/winbond-docpage.html",
+    "sha256": "c3db4c59bb852f9f5d5d48aea507f8b6c2cf0684a663e3f256b3b1fc7f94a141",
+    "retrieved_at": "2026-12-06T13:07:42.260290+00:00",
+    "authority": "Winbond 官方文档目录",
+    "license_or_terms": "厂商版权所有；仅保留目录页用于本机研究。",
+    "claims": [
+      "Winbond目录列W25Q128JV Data Sheet（2025-01-08）和W25Q128JV_DTR Data Sheet（2025-02-04）。"
+    ],
+    "limitations": [
+      "下载端点仅返回HTML，未取得/核对PDF；不得据此固化电气限值和封装。"
+    ],
+    "evidence": [
+      {
+        "locator": "Search results for W25Q128JV; Datasheet rows",
+        "paraphrase": "官方目录记录文件名和日期。"
+      }
+    ]
+  },
+  {
+    "id": "music-player-S11",
+    "title": "TI BQ25185 数据手册 Rev. B",
+    "url": "https://www.ti.com/lit/gpn/BQ25185",
+    "local_path": "research/music-player/snapshots/20261206-mvp-4ab83ec308/ti-bq25185-datasheet.pdf",
+    "sha256": "c73ed7d63e6532bb05e26df30edd37c6ac2de310c1222a84a77625e15e133684",
+    "retrieved_at": "2026-12-06T13:01:54.828810+00:00",
+    "authority": "Texas Instruments 官方数据手册",
+    "license_or_terms": "TI 官方数据手册；未发现开放再分发许可，只保留本机研究快照。",
+    "claims": [
+      "单节线性充电器带Power Path；充电可电阻配置至1 A；有效输入时SYS典型4.5 V；包含输入限流、DPPM和热调节。"
+    ],
+    "limitations": [
+      "电池化学/容量/NTC、USB-C CC电流识别、散热和实际系统电流均未设定。"
+    ],
+    "evidence": [
+      {
+        "locator": "§1; §5.5; §6.3.2/6.3.5; §7.2",
+        "paraphrase": "充电范围、SYS路径和限流/热模式。"
+      }
+    ]
+  },
+  {
+    "id": "music-player-S12",
+    "title": "TI TPS63070 数据手册 Rev. B",
+    "url": "https://www.ti.com/lit/gpn/TPS63070",
+    "local_path": "research/music-player/snapshots/20261206-mvp-4ab83ec308/ti-tps63070-datasheet.pdf",
+    "sha256": "a88ef66f3493156ff6e7da0849de0e0e1068647f2553d08c1844d4a90c5c65ef",
+    "retrieved_at": "2026-12-06T13:01:54.828810+00:00",
+    "authority": "Texas Instruments 官方数据手册",
+    "license_or_terms": "TI 官方数据手册；未发现开放再分发许可，只保留本机研究快照。",
+    "claims": [
+      "输入2–16 V、输出2.5–9 V；2 A输出仅对应数据手册给出的Buck或特定Boost测试条件。"
+    ],
+    "limitations": [
+      "不得把开关限值或指定条件电流当成本板3.3 V额定电流。"
+    ],
+    "evidence": [
+      {
+        "locator": "§1 Features; §5.6; §8 current-limit/characteristic curves",
+        "paraphrase": "工作范围及受条件约束的输出电流。"
+      }
+    ]
+  },
+  {
+    "id": "music-player-S13",
+    "title": "TI TAD5242 数据手册 Rev. A",
+    "url": "https://www.ti.com/lit/gpn/TAD5242",
+    "local_path": "research/music-player/snapshots/20261206-mvp-4ab83ec308/ti-tad5242-datasheet.pdf",
+    "sha256": "8e2cce0c47971750e367e376fe2d9785f4266e09d70c941cf688a3c90e87fb4c",
+    "retrieved_at": "2026-12-06T13:01:54.828810+00:00",
+    "authority": "Texas Instruments 官方数据手册",
+    "license_or_terms": "TI 官方数据手册；未发现开放再分发许可，只保留本机研究快照。",
+    "claims": [
+      "硬件控制立体声DAC，支持I2S及耳机/线路输出；特定差分/伪差分条件下可向16 Ω输出62.5 mW。"
+    ],
+    "limitations": [
+      "属于器件条件值，不证明用户目标耳机响度/安全、音量控制或扬声器功能。"
+    ],
+    "evidence": [
+      {
+        "locator": "§1 Features; §5.5, printed p.7; §6.3 Audio Serial Interfaces",
+        "paraphrase": "I2S、输出模式和指定耳机负载额定条件。"
+      }
+    ]
+  }
+]

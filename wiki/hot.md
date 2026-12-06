@@ -16,6 +16,8 @@ G1 尚未通过。引擎 v0.3.28 在 greedy 初始化时立即检查 hard-near/s
 
 同日另摄入三份官方来源：CLI 指南、国内下载页与 Pro 更新记录；4.1.126 于 2026-12-04 发布。能力以已安装客户端 `--help`、`doc api`、`doc format` 为准；`invoke` 还要核查 `value` 的业务结果。升级后单铺铜重建路径需单独验证，该入口目前只对 4.1.100 有运行时证据；4.1.126 的安装/能力尚未实测。详见 [EDA 来源与研究](sources/eda-research.md)。
 
+新增 13 条便携音乐播放器一手来源快照及未冻结的候选硬件架构：ESP32-S3、独立 NOR Flash、microSD、USB CDC、单节充电/电源路径、I²C 显示接口、I²S 音频输出。W25Q128JV PDF、USB-C CC、器件库存和所有产品规格仍未确认；候选 TAD5242 仅支持耳机/线路评估。未建工程或改板。见[来源页](sources/music-player.md)与[架构页](../docs/music-player-architecture.md)。
+
 ## Active themes
 
 - [G1 自主布局引擎](../docs/g1-placement-engine.md)

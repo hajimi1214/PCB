@@ -513,3 +513,7 @@ G0 composite保留组件外层Device/Footprint库namespace，同一UUID pair的�
 ## [2026-12-06] ingest | 官方 Pro CLI 指南与 4.1.126 发布信息
 
 实际读取并保存国内官方 AI CLI 指南、客户端下载页及 Pro 更新记录的不可覆盖快照，更新来源清单和 EDA 研究页。官方页面列出的 Windows x64 当前版本为 4.1.126，发布日期为 2026-12-04。指南强调版本能力以本机 `--help`、`doc api` 和 `doc format` 为准，并须分别检查 CLI 外层 `ok` 与 `invoke` 的 `value` 业务结果；异步刷新与超时后代码仍可能运行须纳入安全边界。当前客户端升级尚未验证；单铺铜重建路径仍仅对 Pro 4.1.100 有运行时验证。来源哈希/许可/定位见 [sources.json](../research/eda/sources.json)，摘要见 [EDA 研究页](sources/eda-research.md)。
+
+## [2026-12-06] ingest | 便携音乐播放器候选硬件资料
+
+保存并哈希核对 ESP32-S3 官方模组/硬件与 ESP-IDF I²C、I²S、SPI、SDMMC/USB 文档，USB-IF Type-C 发布页，Winbond NOR 产品/目录页及 TI 充电器、升降压和音频 DAC 手册，共 13 条来源。记录 ESP32-S3 模组内 Flash 不等于独立外接 Flash、W25Q128JV 数据手册 PDF 未取得、Type-C CC/电流广告未核、TPS63070 输出能力须依实际工况分析；TAD5242 仅为耳机/线路输出候选。产品型号、显示、电池、外壳、扬声器方案、库存均未冻结。未创建或修改 EDA 工程。来源定位及限制见 [清单](../research/music-player/sources.json)和[来源页](sources/music-player.md)，候选功能分块见[架构文档](../docs/music-player-architecture.md)。

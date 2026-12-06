@@ -10,6 +10,7 @@ The catalog of pages in this wiki, organized by category. Updated by `scripts/up
 - [多层板与制造规则来源](sources/rules-research.md) — JLCPCB、TI、ADI 原文证据，叠层/回流/PDN/DFM 条件
 - [硬件案例与工具来源](sources/cases-research.md) — 实际 MCU 原理图和 PCB、层数与焊盘、Micro-B 配合尺寸、工具与许可边界
 - [算法、开源 EDA 与 AI 研究来源](sources/algorithm-research.md) — PCB 放置/路由算法、2026 AI 设计研究、KiCad 与 Freerouting 能力边界
+- [便携音乐播放器硬件候选来源](sources/music-player.md) — ESP32-S3、USB CDC、Flash/SD、充电稳压与音频器件的一手来源及未决条件
 
 ## Entities
 <!-- People, organizations, products, places. Format: -->
@@ -28,6 +29,7 @@ The catalog of pages in this wiki, organized by category. Updated by `scripts/up
 - [第一块四层 MCU 验证板](notes/first-board-plan.md) — 输入、能力探测、有限写入、真实验收与故障用例
 - [从工程积累可执行知识](notes/learning-workflow.md) — 来源模型、私有案例、通用方法和MCP查询顺序；结构事实与验证证据分开
 - [EDA 运行时接入与证据边界](notes/eda-runtime.md) — 固定 action、Windows 捕获、在线导入限制与真实验证范围
+- [便携音乐播放器候选架构](../docs/music-player-architecture.md) — 按用户要求的功能块规划候选方案；产品规格和器件选择尚未冻结
 
 ## Reports
 - [第一阶段技术研究报告](../docs/phase-1-research-report.md) — 插件事实能力、学术结果边界、推荐方向、未验证问题及阶段二门槛
