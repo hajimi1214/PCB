@@ -13,8 +13,8 @@ from typing import Any, Iterable, Mapping, Sequence
 
 
 ENGINE_ID = "pcb-placement-engine"
-ENGINE_VERSION = "0.3.27"
-ALGORITHM_ID = "constructive-grid+simulated-annealing-v11"
+ENGINE_VERSION = "0.3.28"
+ALGORITHM_ID = "constructive-grid+simulated-annealing-v12"
 ADAPTIVE_SEARCH_MODE = "adaptive_batches_v1"
 SUPPORTED_ROTATIONS = (0, 90, 180, 270)
 PARETO_ARCHIVE_CAPACITY = 16
@@ -1085,7 +1085,10 @@ def hard_violations(problem: PlacementProblem, poses: Mapping[str, Pose],
                                         "Unknown hard relation cannot be treated as satisfied."))
             continue
         selected = [poses[item] for item in relation.components if item in poses]
-        if len(selected) != len(relation.components):
+        # Every pair of a hard-near set, and every side of a same-side set,
+        # must already agree in a partial assignment. Adding members cannot
+        # repair an existing distance or side conflict.
+        if len(selected) < 2:
             continue
         if relation.kind == "near":
             maximum = max(math.hypot(left.x_mm-right.x_mm,left.y_mm-right.y_mm)
@@ -1588,7 +1591,10 @@ def _construct_initial(problem: PlacementProblem, config: OptimizerConfig,
             )
         ),None)
         if selected_pose is None:
-            return None,f"No legal grid placement found for {component.reference}; exact courtyard, board and keepout constraints conflict."
+            return None,(
+                f"No legal grid placement found for {component.reference}; enumerated poses were exhausted "
+                "under geometry and hard relations. This does not prove continuous-layout infeasibility."
+            )
         poses[component.component_id]=selected_pose
         placed_polygons[component.component_id]=transform_polygon(
             problem.geometries[component.geometry_id].courtyard,selected_pose)
@@ -2339,10 +2345,13 @@ def _single_pose_violations(problem:PlacementProblem,component:Component,pose:Po
             violations.append(Violation("unknown_hard_relation",(relation.relation_id,),
                                         "Unknown hard relation cannot be treated as satisfied."))
             continue
-        other_ids=set(relation.components)-{component.component_id}
-        if not other_ids.issubset(placed):
+        other_poses=[placed[item] for item in relation.components
+                     if item != component.component_id and item in placed]
+        if not other_poses:
             continue
-        other_poses=[placed[item] for item in other_ids]
+        # Check necessary conditions on the placed subset rather than waiting
+        # for the last member. A later placement cannot shrink these distances
+        # or undo a side mismatch, so rejecting this prefix loses no solution.
         if relation.kind=="near":
             related_poses=[pose,*other_poses]
             maximum=max(

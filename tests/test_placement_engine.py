@@ -6,7 +6,7 @@ import random
 import unittest
 import hashlib
 import json
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -743,9 +743,9 @@ class PlacementEngineTests(unittest.TestCase):
             [candidate["candidate_id"] for candidate in first["candidates"]],
             [candidate["candidate_id"] for candidate in independent_quality["candidates"]],
         )
-        self.assertTrue(all(candidate["algorithm"] == "constructive-grid+simulated-annealing-v11"
+        self.assertTrue(all(candidate["algorithm"] == "constructive-grid+simulated-annealing-v12"
                             for candidate in first["candidates"]))
-        self.assertEqual(first["engine_version"], "0.3.27")
+        self.assertEqual(first["engine_version"], "0.3.28")
         self.assertEqual(first["search_archive"]["capacity_per_seed"], 16)
         self.assertTrue(all(
             row["retained_count"] >= 1
@@ -1214,6 +1214,189 @@ class PlacementEngineTests(unittest.TestCase):
         self.assertEqual(state.current["c-d"], initial["c-d"])
         for component_id in ("c-a", "c-b", "c-c"):
             self.assertEqual(state.current[component_id], replace(initial[component_id], x_mm=initial[component_id].x_mm + 1))
+
+    def test_partial_hard_near_rejects_an_irreparable_prefix_before_last_member(self):
+        problem, _unused_initial = hard_near_group_problem()
+        placed = {"c-a": Pose(2, 2, 0, "top"), "c-d": problem.components[-1].fixed_pose}
+        proposal = Pose(8, 2, 0, "top")
+        polygons = {
+            component_id: tuple(Point(point.x_mm + pose.x_mm, point.y_mm + pose.y_mm)
+                                for point in problem.geometries[f"g-{component_id[-1]}"].courtyard)
+            for component_id, pose in placed.items()
+        }
+        component = next(item for item in problem.components if item.component_id == "c-b")
+
+        violations = _single_pose_violations(problem, component, proposal, placed, polygons, 0)
+        prefix_violations = hard_violations(problem, {**placed, "c-b": proposal}, require_complete=False)
+
+        self.assertTrue(any(item.code == "hard_near_relation" for item in violations))
+        self.assertTrue(any(item.code == "hard_near_relation" for item in prefix_violations))
+        self.assertNotIn("c-c", placed)
+
+    def test_partial_same_side_rejects_conflict_without_waiting_for_third_member(self):
+        problem, _unused_initial = hard_near_group_problem()
+        problem = replace(problem, relations=(replace(problem.relations[0], kind="same_side"),),
+                          components=tuple(replace(component, side="fixed")
+                                           for component in problem.components))
+        component = next(item for item in problem.components if item.component_id == "c-b")
+        placed = {"c-a": Pose(2, 2, 0, "top")}
+
+        violations = _single_pose_violations(problem, component, Pose(5, 2, 0, "bottom"), placed, {}, 0)
+        prefix_violations = hard_violations(
+            problem, {**placed, "c-b": Pose(5, 2, 0, "bottom")}, require_complete=False,
+        )
+
+        self.assertTrue(any(item.code == "hard_side_relation" for item in violations))
+        self.assertTrue(any(item.code == "hard_side_relation" for item in prefix_violations))
+
+    def test_partial_hard_relation_checks_ignore_placed_components_outside_the_relation(self):
+        problem, _unused_initial = hard_near_group_problem()
+        component = next(item for item in problem.components if item.component_id == "c-a")
+        placed = {"c-d": problem.components[-1].fixed_pose}
+
+        violations = _single_pose_violations(problem, component, Pose(2, 2, 0, "top"), placed, {}, 0)
+
+        self.assertFalse(any(item.code.startswith("hard_") for item in violations))
+
+    def test_hard_near_initialization_generates_three_seed_candidates_without_movable_coordinates(self):
+        from tools.placement_verifier import verify_candidate_geometry
+
+        problem, _unused_initial = hard_near_group_problem()
+        self.assertTrue(all(component.fixed_pose is None for component in problem.components if not component.locked))
+        for seed in (47, 83, 137):
+            with self.subTest(seed=seed):
+                config = OptimizerConfig(
+                    candidate_count=1, iterations_per_candidate=24,
+                    grid_step_mm=0.5, initial_grid_step_mm=0.5,
+                    random_seed=seed, edge_clearance_mm=0, coordinated_move_probability=0.8,
+                )
+                first = optimize_placement(problem, config)
+                second = optimize_placement(problem, config)
+
+                self.assertEqual(first, second)
+                self.assertEqual(first["failed_starts"], [])
+                self.assertEqual(first["candidate_count"], 1)
+                self.assertEqual(first["feasible_candidate_count"], 1)
+                candidate = first["candidates"][0]
+                self.assertEqual(candidate["poses"]["c-d"], asdict(problem.components[-1].fixed_pose))
+                verified = verify_candidate_geometry(problem, candidate, edge_clearance_mm=0)
+                self.assertEqual(verified["independent_geometry_violation_count"], 0)
+
+    def test_unrelated_initialization_keeps_pre_v12_pose_trajectory(self):
+        problem = test_problem()
+        snapshots = {}
+        for seed in (47, 83, 137):
+            config = OptimizerConfig(candidate_count=1, iterations_per_candidate=24,
+                                     grid_step_mm=1.5, edge_clearance_mm=0.25, random_seed=seed)
+            poses, failure = _construct_initial(problem, config, seed, 0)
+            self.assertIsNone(failure)
+            snapshots[str(seed)] = {key: asdict(pose) for key, pose in sorted(poses.items())}
+        digest = hashlib.sha256(json.dumps(snapshots, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        self.assertEqual(digest, "0f489b77f1da027fe31cff8dede2886a3c11ab17bf30b32ab723887b41e105bc")
+
+    def test_hard_near_impossible_grid_reports_enumeration_exhaustion_without_relaxing_rules(self):
+        problem, _unused_initial = hard_near_group_problem()
+        problem = replace(problem, relations=(replace(problem.relations[0], maximum_distance_mm=0.5),))
+        config = OptimizerConfig(candidate_count=1, iterations_per_candidate=2,
+                                 grid_step_mm=0.5, edge_clearance_mm=0, random_seed=83)
+
+        result = optimize_placement(problem, config)
+
+        self.assertEqual(result["candidate_count"], 0)
+        self.assertEqual(result["feasible_candidate_count"], 0)
+        self.assertIn("enumerated poses were exhausted", result["failed_starts"][0]["reason"])
+        self.assertIn("does not prove continuous-layout infeasibility", result["failed_starts"][0]["reason"])
+        self.assertEqual(problem.relations[0].maximum_distance_mm, 0.5)
+
+    def test_conflicting_partial_locked_relations_fail_before_grid_enumeration(self):
+        problem, initial = hard_near_group_problem()
+        for kind, second_pose in (("near", Pose(8, 2, 0, "top")),
+                                  ("same_side", Pose(5, 2, 0, "bottom"))):
+            with self.subTest(kind=kind):
+                relation = replace(problem.relations[0], kind=kind)
+                components = tuple(
+                    replace(component, locked=True, side="fixed", fixed_pose=(
+                        second_pose if component.component_id == "c-b" else initial[component.component_id]
+                    )) if component.component_id in {"c-a", "c-b"} else component
+                    for component in problem.components
+                )
+                partial_locked = replace(problem, components=components, relations=(relation,))
+                partial_locked.validate()
+                with patch("tools.placement_engine._grid_values", side_effect=AssertionError("No grid enumeration expected")):
+                    poses, failure = _construct_initial(partial_locked, OptimizerConfig(edge_clearance_mm=0), 83, 0)
+                self.assertIsNone(poses)
+                self.assertIn("hard_near_relation" if kind == "near" else "hard_side_relation", failure)
+
+    def test_all_locked_valid_hard_near_members_remain_unchanged(self):
+        problem, initial = hard_near_group_problem()
+        problem = replace(problem, components=tuple(
+            replace(component, locked=True, fixed_pose=initial[component.component_id])
+            for component in problem.components
+        ))
+
+        result = optimize_placement(problem, OptimizerConfig(candidate_count=1, iterations_per_candidate=2,
+                                                            edge_clearance_mm=0, random_seed=83))
+
+        self.assertEqual(result["feasible_candidate_count"], 1)
+        self.assertEqual(result["candidates"][0]["poses"], {key: asdict(value) for key, value in initial.items()})
+        self.assertEqual(result["candidates"][0]["search_diagnostics"]["proposed_move_count"], 0)
+
+    def test_unknown_hard_near_is_not_promoted_by_partial_prefix_checks(self):
+        problem, _unused_initial = hard_near_group_problem()
+        problem = replace(problem, relations=(replace(problem.relations[0], status="unknown",
+                                                      evidence=evidence("unknown", "pending-near-rule")),))
+        config = OptimizerConfig(candidate_count=1, iterations_per_candidate=2,
+                                 exploratory_only=True, edge_clearance_mm=0)
+
+        with patch("tools.placement_engine._grid_values", side_effect=AssertionError("No grid enumeration expected")):
+            result = optimize_placement(problem, config)
+
+        self.assertEqual(result["candidate_count"], 0)
+        self.assertIn("unknown_hard_relation", result["failed_starts"][0]["reason"])
+
+    def test_overlapping_hard_near_relations_initialize_without_mutable_coordinates(self):
+        from tools.placement_verifier import verify_candidate_geometry
+
+        problem, _unused_initial = hard_near_group_problem()
+        problem = replace(problem, relations=(*problem.relations, replace(
+            problem.relations[0], relation_id="overlapping-bcd", components=("c-b", "c-c", "c-d"),
+            maximum_distance_mm=4.0,
+        )))
+        for seed in (47, 83, 137):
+            with self.subTest(seed=seed):
+                result = optimize_placement(problem, OptimizerConfig(
+                    candidate_count=1, iterations_per_candidate=16,
+                    grid_step_mm=0.5, edge_clearance_mm=0, random_seed=seed,
+                ))
+                self.assertEqual(result["candidate_count"], 1)
+                candidate = result["candidates"][0]
+                self.assertEqual(candidate["hard_violation_count"], 0)
+                self.assertEqual(verify_candidate_geometry(problem, candidate, edge_clearance_mm=0)[
+                    "independent_geometry_violation_count"], 0)
+
+    def test_tight_overlapping_relation_grid_failure_stays_explicit(self):
+        problem, _unused_initial = hard_near_group_problem()
+        problem = replace(problem, relations=(*problem.relations, replace(
+            problem.relations[0], relation_id="tight-overlapping-bcd", components=("c-b", "c-c", "c-d"),
+            maximum_distance_mm=3.0,
+        )))
+        config = OptimizerConfig(candidate_count=1, iterations_per_candidate=2,
+                                 grid_step_mm=0.5, edge_clearance_mm=0, random_seed=137)
+
+        result = optimize_placement(problem, config)
+
+        self.assertEqual(result["candidate_count"], 0)
+        self.assertIn("enumerated poses were exhausted", result["failed_starts"][0]["reason"])
+        self.assertIn("does not prove continuous-layout infeasibility", result["failed_starts"][0]["reason"])
+
+    def test_hard_near_pad_groups_remain_rejected_by_model_validation(self):
+        problem, _unused_initial = hard_near_group_problem()
+        relation = replace(problem.relations[0], pad_groups=(
+            (("c-a", "a-1"),), (("c-b", "b-1"), ("c-c", "c-1")),
+        ))
+
+        with self.assertRaisesRegex(ValueError, "two nonempty pad groups on a soft near relation"):
+            replace(problem, relations=(relation,)).validate()
 
     def test_hard_near_group_inventory_includes_transitive_closures(self):
         problem, _initial = hard_near_group_problem()

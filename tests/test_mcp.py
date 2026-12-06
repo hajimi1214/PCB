@@ -925,6 +925,45 @@ class MpcServerTests(unittest.TestCase):
                 self.assertGreaterEqual(proposal, distance.call_count)
                 self.assertGreaterEqual(full_score, distance.call_count)
 
+    def test_initial_grid_budget_covers_partial_hard_near_pair_checks(self):
+        from dataclasses import replace
+        from tools.placement_engine import Pose, _single_pose_violations
+        import math
+
+        member_count = 64
+        path, _arguments = self._write_relation_budget_input(
+            "initial-prefix-pairs", self._relation_budget_payload(member_count),
+        )
+        problem, config = read_problem(path)
+        without_relation = replace(problem, relations=())
+        component = problem.components[-1]
+        proposal = Pose(80, 40, 0, "top")
+        hypot = math.hypot
+        for prefix_size in (2, 32, 64):
+            with self.subTest(prefix_size=prefix_size):
+                placed = {
+                    row.component_id: Pose(index + 5, 10, 0, "top")
+                    for index, row in enumerate(problem.components[:prefix_size - 1])
+                }
+                _single_pose_violations(without_relation, component, proposal, placed, {}, 0)
+                counts = []
+                for model in (without_relation, problem):
+                    with patch("tools.placement_engine.math.hypot", wraps=hypot) as distance:
+                        _single_pose_violations(model, component, proposal, placed, {}, 0)
+                    counts.append(distance.call_count)
+                pair_checks = counts[1] - counts[0]
+                self.assertEqual(pair_checks, prefix_size * (prefix_size - 1) // 2)
+                self.assertLessEqual(pair_checks, member_count * member_count)
+
+        baseline = pcb_mcp._placement_initial_grid_work(without_relation, config)
+        related = pcb_mcp._placement_initial_grid_work(problem, config)
+        pose_count = related[1]
+        # One declaration scan plus the existing r^2 allowance is charged for
+        # every sampled pose of every member, including incomplete prefixes.
+        per_candidate_increment = member_count * pose_count * (1 + member_count * member_count)
+        self.assertEqual(related[3] - baseline[3], per_candidate_increment)
+        self.assertEqual(related[0] - baseline[0], config.candidate_count * per_candidate_increment)
+
     def test_relation_budget_keeps_repeated_rules_and_counts_entire_movable_group(self):
         from dataclasses import replace
         from tools.placement_engine import Pose

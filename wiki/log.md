@@ -491,3 +491,11 @@ v0.3.27增加已知hard-near组及传递闭包的整组平移，保留锁定成�
 修正保存重开复用session及末端路径/所有权漂移的误判风险，失败不晋升注册、不重放。附件触发的原生日志解析修正复用既有ticket/client/tombstone语义，严格拒绝歧义和未支持的文档删除；两份真实日志独立全量对照一致、源哈希未变。附件、案例清单和逐板审计仅存local。当前源码只读探测connected:false、session数0；没有真实候选布局写入、保存重开或G1通过证据。详见[G1报告](../docs/g1-placement-engine.md)。
 
 独立审查发现并修复原有关系元数工作量低估，重复规则、成对运算和锁定对象完整评分逐项计费，全部限额不变。合并验证：Python运行646项，645通过、1项环境跳过；JS 154项通过；168来源哈希通过，仓库错误0，测试期间代码哈希不变。回执保存在ignored local/g1-continuation-20261206/。
+
+## [2026-12-06] implement | G1 部分硬关系前向剪枝与隐藏会话恢复
+
+引擎升级 v0.3.28/v12：初始化和局部验证立即检查 hard-near/same-side 已放子集，保留完整赋值语义及全部硬门槛，不增加枚举/回溯。独立复现旧版6次构造中4次失败；3 seeds×2 grids×3 candidates 的18个新候选均未提供可动初始坐标，全量hard、独立geometry和quality通过。更紧重叠关系仍可使greedy失败，失败回归与非完备性说明保留。MCP现有r²初始化预算经实际prefix pair计数复核覆盖，未改限额。真实来源1×400完整兼容管线与v11同seed完全一致，全局可行仍0，保持recorded_no_promotion。
+
+已审查服务只执行一次官方headless冷启动，创建新隔离子副本并恢复连接。历史project身份不等同于新运行时身份，首次历史绑定拒绝如实保留；随后新登记project与live匹配、source/layout文档树及页关联独立核验通过。源/上游原件/子副本及登记manifest未变，既有会话未关闭，新任务会话保留。没有候选布局写入、导入或保存；严格Device/Pin-to-Pad、frame、工程硬规则与真实候选保存重开仍待验证。回执只存ignored local/eda-runtime/，不晋升G0/G1。
+
+合并验证运行Python670项，669通过、1项环境跳过；JS154项全通过，168来源哈希通过，仓库错误0，测试期间代码哈希不变。验证在ignored local/g1-forward-pruning-20261206-r1/，独立实验在local/board-challenges/analysis/g1-autonomous-init-audit-20261206-r1/。精确哈希和证据边界见[G1报告](../docs/g1-placement-engine.md)。
